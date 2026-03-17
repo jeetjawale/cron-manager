@@ -37,22 +37,30 @@ def run_job(job, triggered_by='scheduler'):
 def _run_shell(job, triggered_by):
     job_id     = job['id']
     command    = job.get('command', '')
-    timeout    = job.get('timeout_seconds') or 0
     started_at = datetime.now().isoformat()
     cpu_s, mem_s = [], []
     all_stdout = []
 
+    # Build environment with job's env vars injected
+    import os, json as _json
+    env = os.environ.copy()
+    try:
+        extra = _json.loads(job.get('env_vars') or '{}')
+        env.update({ str(k): str(v) for k, v in extra.items() })
+    except Exception:
+        pass
+
     try:
         proc = subprocess.Popen(
             command, shell=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env
         )
         try:
             ps = psutil.Process(proc.pid)
             while proc.poll() is None:
                 cpu_s.append(ps.cpu_percent(interval=0.5))
                 mem_s.append(ps.memory_info().rss / 1024 / 1024)
-                # Stream output
                 line = proc.stdout.readline()
                 if line:
                     decoded = line.decode(errors='replace')
@@ -77,14 +85,14 @@ def _run_shell(job, triggered_by):
         emit_log(job_id, {'type': 'stderr', 'data': stderr_str})
 
     result = {
-        'job_id':     job_id,
-        'started_at': started_at,
-        'ended_at':   datetime.now().isoformat(),
-        'exit_code':  exit_code,
-        'stdout':     ''.join(all_stdout),
-        'stderr':     stderr_str,
-        'cpu_used':   round(sum(cpu_s)/len(cpu_s), 2) if cpu_s else 0,
-        'mem_used':   round(sum(mem_s)/len(mem_s), 2) if mem_s else 0,
+        'job_id':       job_id,
+        'started_at':   started_at,
+        'ended_at':     datetime.now().isoformat(),
+        'exit_code':    exit_code,
+        'stdout':       ''.join(all_stdout),
+        'stderr':       stderr_str,
+        'cpu_used':     round(sum(cpu_s)/len(cpu_s), 2) if cpu_s else 0,
+        'mem_used':     round(sum(mem_s)/len(mem_s), 2) if mem_s else 0,
         'triggered_by': triggered_by,
     }
     emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
@@ -197,6 +205,90 @@ def _run_ssh(job, triggered_by):
     _save_and_notify(job, result)
     return result
 
+def _run_docker(job, triggered_by):
+    job_id     = job['id']
+    container  = job.get('ssh_host', '')   # reuse ssh_host field for container name
+    command    = job.get('command', '')
+    started_at = datetime.now().isoformat()
+
+    full_cmd = f"docker exec {container} {command}"
+    emit_log(job_id, {'type': 'stdout', 'data': f"→ {full_cmd}\n"})
+
+    try:
+        proc = subprocess.Popen(
+            full_cmd, shell=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        stdout, stderr = proc.communicate(
+            timeout=int(job.get('timeout_seconds') or 60) or 60
+        )
+        exit_code  = proc.returncode
+        stdout_str = stdout.decode(errors='replace')
+        stderr_str = stderr.decode(errors='replace')
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        exit_code, stdout_str, stderr_str = 1, '', 'Timed out'
+    except Exception as e:
+        exit_code, stdout_str, stderr_str = 1, '', str(e)
+
+    emit_log(job_id, {'type': 'stdout', 'data': stdout_str})
+    if stderr_str:
+        emit_log(job_id, {'type': 'stderr', 'data': stderr_str})
+
+    result = {
+        'job_id': job_id, 'started_at': started_at,
+        'ended_at': datetime.now().isoformat(),
+        'exit_code': exit_code,
+        'stdout': stdout_str, 'stderr': stderr_str,
+        'cpu_used': 0, 'mem_used': 0,
+        'triggered_by': triggered_by,
+    }
+    emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
+    _save_and_notify(job, result)
+    return result
+
+
+def _run_port(job, triggered_by):
+    import socket
+    job_id     = job['id']
+    host       = job.get('ssh_host', '')
+    port       = int(job.get('ssh_port') or 80)
+    timeout    = int(job.get('timeout_seconds') or 10) or 10
+    started_at = datetime.now().isoformat()
+
+    emit_log(job_id, {'type': 'stdout', 'data': f"→ Checking {host}:{port}\n"})
+
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        result_code = sock.connect_ex((host, port))
+        sock.close()
+
+        if result_code == 0:
+            exit_code  = 0
+            stdout_str = f"✓ {host}:{port} is OPEN"
+            stderr_str = ''
+        else:
+            exit_code  = 1
+            stdout_str = ''
+            stderr_str = f"✗ {host}:{port} is CLOSED (error {result_code})"
+    except Exception as e:
+        exit_code, stdout_str, stderr_str = 1, '', str(e)
+
+    emit_log(job_id, {'type': 'stdout' if exit_code==0 else 'stderr',
+                      'data': stdout_str or stderr_str})
+
+    result = {
+        'job_id': job_id, 'started_at': started_at,
+        'ended_at': datetime.now().isoformat(),
+        'exit_code': exit_code,
+        'stdout': stdout_str, 'stderr': stderr_str,
+        'cpu_used': 0, 'mem_used': 0,
+        'triggered_by': triggered_by,
+    }
+    emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
+    _save_and_notify(job, result)
+    return result
 
 def _save_and_notify(job, result):
     conn = get_connection()
@@ -220,3 +312,23 @@ def _save_and_notify(job, result):
             notify(f"✅ Job Recovered: *{job['name']}* is working again")
     except Exception as e:
         print(f"Notify error: {e}")
+        
+def run_job(job, triggered_by='scheduler'):
+    if isinstance(job, dict):
+        job_data = job
+    else:
+        job_data = dict(job)
+
+    job_type = job_data.get('job_type', 'shell')
+    emit_log(job_data['id'], {'type': 'start', 'triggered_by': triggered_by})
+
+    if job_type == 'http':
+        return _run_http(job_data, triggered_by)
+    elif job_type == 'ssh':
+        return _run_ssh(job_data, triggered_by)
+    elif job_type == 'docker':
+        return _run_docker(job_data, triggered_by)
+    elif job_type == 'port':
+        return _run_port(job_data, triggered_by)
+    else:
+        return _run_shell(job_data, triggered_by)        

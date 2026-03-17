@@ -1,7 +1,6 @@
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from models.database import get_connection
-import json
 
 backup_bp = Blueprint('backup', __name__)
 
@@ -11,12 +10,12 @@ def export_jobs():
     conn = get_connection()
     jobs = [dict(r) for r in conn.execute('SELECT * FROM jobs ORDER BY id').fetchall()]
     conn.close()
-    # Remove auto fields
     for j in jobs:
         j.pop('id', None)
         j.pop('created_at', None)
         j.pop('last_status', None)
         j.pop('webhook_secret', None)
+        j.pop('user_id', None)
     return jsonify({'version': '1.0', 'jobs': jobs, 'count': len(jobs)})
 
 @backup_bp.route('/import', methods=['POST'])
@@ -26,25 +25,32 @@ def import_jobs():
     if not data or 'jobs' not in data:
         return jsonify({'error': 'Invalid backup format'}), 400
 
-    jobs    = data['jobs']
-    created = 0
-    errors  = []
+    username = get_jwt_identity()
+    conn     = get_connection()
+    user     = conn.execute('SELECT id FROM users WHERE username=?', (username,)).fetchone()
+    user_id  = user['id'] if user else None
 
-    conn = get_connection()
+    jobs = data['jobs']; created = 0; errors = []
+
     for j in jobs:
         try:
             conn.execute("""
                 INSERT INTO jobs
-                (name,command,job_type,http_url,http_method,http_headers,http_body,
-                 ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
-                 cron_expr,enabled,depends_on,retry_count,retry_delay,
-                 timeout_seconds,notify_on_fail,notify_on_recover)
+                (user_id, name, command, job_type,
+                 http_url, http_method, http_headers, http_body,
+                 ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path,
+                 cron_expr, enabled, depends_on,
+                 retry_count, retry_delay, timeout_seconds,
+                 env_vars, tags, notify_on_fail, notify_on_recover)
                 VALUES
-                (:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
-                 :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
-                 :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
-                 :timeout_seconds,:notify_on_fail,:notify_on_recover)
+                (:user_id, :name, :command, :job_type,
+                 :http_url, :http_method, :http_headers, :http_body,
+                 :ssh_host, :ssh_port, :ssh_user, :ssh_password, :ssh_key_path,
+                 :cron_expr, :enabled, :depends_on,
+                 :retry_count, :retry_delay, :timeout_seconds,
+                 :env_vars, :tags, :notify_on_fail, :notify_on_recover)
             """, {
+                'user_id':           user_id,
                 'name':              j.get('name', 'Imported Job'),
                 'command':           j.get('command', ''),
                 'job_type':          j.get('job_type', 'shell'),
@@ -58,11 +64,13 @@ def import_jobs():
                 'ssh_password':      j.get('ssh_password', ''),
                 'ssh_key_path':      j.get('ssh_key_path', ''),
                 'cron_expr':         j.get('cron_expr', '* * * * *'),
-                'enabled':           0,  # imported jobs start disabled
+                'enabled':           0,
                 'depends_on':        None,
                 'retry_count':       j.get('retry_count', 0),
                 'retry_delay':       j.get('retry_delay', 60),
                 'timeout_seconds':   j.get('timeout_seconds', 0),
+                'env_vars':          j.get('env_vars', '{}'),
+                'tags':              j.get('tags', '[]'),
                 'notify_on_fail':    j.get('notify_on_fail', 0),
                 'notify_on_recover': j.get('notify_on_recover', 0),
             })

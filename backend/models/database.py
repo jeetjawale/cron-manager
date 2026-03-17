@@ -14,11 +14,13 @@ def init_db():
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             username   TEXT NOT NULL UNIQUE,
             password   TEXT NOT NULL,
+            role       TEXT DEFAULT 'user',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
         CREATE TABLE IF NOT EXISTS jobs (
             id                INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id           INTEGER REFERENCES users(id),
             name              TEXT NOT NULL,
             command           TEXT,
             job_type          TEXT DEFAULT 'shell',
@@ -38,6 +40,8 @@ def init_db():
             retry_delay       INTEGER DEFAULT 60,
             timeout_seconds   INTEGER DEFAULT 0,
             webhook_secret    TEXT,
+            env_vars          TEXT DEFAULT '{}',
+            tags              TEXT DEFAULT '[]',
             notify_on_fail    INTEGER DEFAULT 0,
             notify_on_recover INTEGER DEFAULT 0,
             last_status       TEXT DEFAULT 'unknown',
@@ -57,6 +61,24 @@ def init_db():
             triggered_by TEXT DEFAULT 'scheduler'
         );
 
+        CREATE TABLE IF NOT EXISTS pipelines (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id    INTEGER REFERENCES users(id),
+            name       TEXT NOT NULL,
+            steps      TEXT DEFAULT '[]',
+            enabled    INTEGER DEFAULT 1,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS pipeline_runs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            pipeline_id INTEGER REFERENCES pipelines(id),
+            started_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+            ended_at    DATETIME,
+            status      TEXT DEFAULT 'running',
+            step_results TEXT DEFAULT '[]'
+        );
+
         CREATE TABLE IF NOT EXISTS alerts (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             job_id     INTEGER REFERENCES jobs(id),
@@ -67,8 +89,8 @@ def init_db():
         );
     """)
 
-    # Safe migrations
     migrations = [
+        "ALTER TABLE jobs ADD COLUMN user_id INTEGER",
         "ALTER TABLE jobs ADD COLUMN job_type TEXT DEFAULT 'shell'",
         "ALTER TABLE jobs ADD COLUMN http_url TEXT",
         "ALTER TABLE jobs ADD COLUMN http_method TEXT DEFAULT 'GET'",
@@ -81,10 +103,13 @@ def init_db():
         "ALTER TABLE jobs ADD COLUMN ssh_key_path TEXT",
         "ALTER TABLE jobs ADD COLUMN timeout_seconds INTEGER DEFAULT 0",
         "ALTER TABLE jobs ADD COLUMN webhook_secret TEXT",
+        "ALTER TABLE jobs ADD COLUMN env_vars TEXT DEFAULT '{}'",
+        "ALTER TABLE jobs ADD COLUMN tags TEXT DEFAULT '[]'",
         "ALTER TABLE jobs ADD COLUMN notify_on_fail INTEGER DEFAULT 0",
         "ALTER TABLE jobs ADD COLUMN notify_on_recover INTEGER DEFAULT 0",
         "ALTER TABLE jobs ADD COLUMN last_status TEXT DEFAULT 'unknown'",
         "ALTER TABLE executions ADD COLUMN triggered_by TEXT DEFAULT 'scheduler'",
+        "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'",
     ]
     for m in migrations:
         try: c.execute(m)

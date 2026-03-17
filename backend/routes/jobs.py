@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from models.database import get_connection
 from services.scheduler import schedule_job, unschedule_job
 
@@ -8,10 +8,11 @@ jobs_bp = Blueprint('jobs', __name__)
 def _row(row):
     return dict(row) if row else None
 
-FIELDS = """name,command,job_type,http_url,http_method,http_headers,http_body,
-            ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
-            cron_expr,enabled,depends_on,retry_count,retry_delay,
-            timeout_seconds,notify_on_fail,notify_on_recover"""
+def _get_user(username):
+    conn = get_connection()
+    user = conn.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
+    conn.close()
+    return dict(user) if user else None
 
 def _payload(d):
     return {
@@ -33,6 +34,8 @@ def _payload(d):
         'retry_count':       d.get('retry_count', 0),
         'retry_delay':       d.get('retry_delay', 60),
         'timeout_seconds':   d.get('timeout_seconds', 0),
+        'env_vars':          d.get('env_vars', '{}'),
+        'tags':              d.get('tags', '[]'),
         'notify_on_fail':    d.get('notify_on_fail', 0),
         'notify_on_recover': d.get('notify_on_recover', 0),
     }
@@ -40,22 +43,50 @@ def _payload(d):
 @jobs_bp.route('/', methods=['GET'])
 @jwt_required()
 def get_jobs():
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    tag      = request.args.get('tag', '').strip()
+
     conn = get_connection()
-    rows = conn.execute('SELECT * FROM jobs ORDER BY created_at DESC').fetchall()
+    # Admin sees all jobs, regular users see only their own
+    if user and user['role'] == 'admin':
+        rows = conn.execute('SELECT * FROM jobs ORDER BY created_at DESC').fetchall()
+    else:
+        rows = conn.execute(
+            'SELECT * FROM jobs WHERE user_id=? OR user_id IS NULL ORDER BY created_at DESC',
+            (user['id'],)
+        ).fetchall()
     conn.close()
-    return jsonify([dict(r) for r in rows])
+
+    jobs = [dict(r) for r in rows]
+
+    # Filter by tag if provided
+    if tag:
+        import json
+        jobs = [j for j in jobs if tag in json.loads(j.get('tags') or '[]')]
+
+    return jsonify(jobs)
 
 @jobs_bp.route('/', methods=['POST'])
 @jwt_required()
 def create_job():
-    p = _payload(request.json)
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    p        = _payload(request.json)
+    p['user_id'] = user['id'] if user else None
+
     conn = get_connection()
-    cur  = conn.execute(f"""
-        INSERT INTO jobs ({FIELDS})
-        VALUES (:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
-                :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
-                :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
-                :timeout_seconds,:notify_on_fail,:notify_on_recover)
+    cur  = conn.execute("""
+        INSERT INTO jobs
+        (user_id,name,command,job_type,http_url,http_method,http_headers,http_body,
+         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
+         cron_expr,enabled,depends_on,retry_count,retry_delay,
+         timeout_seconds,env_vars,tags,notify_on_fail,notify_on_recover)
+        VALUES
+        (:user_id,:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
+         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
+         :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
+         :timeout_seconds,:env_vars,:tags,:notify_on_fail,:notify_on_recover)
     """, p)
     conn.commit()
     job = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (cur.lastrowid,)).fetchone())
@@ -76,7 +107,7 @@ def update_job(jid):
         ssh_user=:ssh_user,ssh_password=:ssh_password,ssh_key_path=:ssh_key_path,
         cron_expr=:cron_expr,enabled=:enabled,depends_on=:depends_on,
         retry_count=:retry_count,retry_delay=:retry_delay,
-        timeout_seconds=:timeout_seconds,
+        timeout_seconds=:timeout_seconds,env_vars=:env_vars,tags=:tags,
         notify_on_fail=:notify_on_fail,notify_on_recover=:notify_on_recover
         WHERE id=:id
     """, p)
@@ -95,6 +126,7 @@ def update_job(jid):
 def delete_job(jid):
     unschedule_job(jid)
     conn = get_connection()
+    conn.execute('DELETE FROM executions WHERE job_id=?', (jid,))
     conn.execute('DELETE FROM jobs WHERE id=?', (jid,))
     conn.commit()
     conn.close()
@@ -127,3 +159,51 @@ def run_now(jid):
     from services.executor import run_job
     result = run_job(job, triggered_by='manual')
     return jsonify(result)
+
+@jobs_bp.route('/bulk', methods=['POST'])
+@jwt_required()
+def bulk_action():
+    d      = request.json
+    action = d.get('action')
+    ids    = d.get('ids', [])
+
+    if not ids or action not in ('enable', 'disable', 'delete'):
+        return jsonify({'error': 'Invalid action or empty ids'}), 400
+
+    conn = get_connection()
+    ph   = ','.join('?' * len(ids))
+
+    if action == 'delete':
+        for jid in ids: unschedule_job(jid)
+        conn.execute(f'DELETE FROM executions WHERE job_id IN ({ph})', ids)
+        conn.execute(f'DELETE FROM jobs WHERE id IN ({ph})', ids)
+
+    elif action == 'enable':
+        conn.execute(f'UPDATE jobs SET enabled=1 WHERE id IN ({ph})', ids)
+        jobs = conn.execute(f'SELECT * FROM jobs WHERE id IN ({ph})', ids).fetchall()
+        for job in jobs: schedule_job(dict(job))
+
+    elif action == 'disable':
+        conn.execute(f'UPDATE jobs SET enabled=0 WHERE id IN ({ph})', ids)
+        for jid in ids: unschedule_job(jid)
+
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True, 'affected': len(ids), 'action': action})
+
+@jobs_bp.route('/tags', methods=['GET'])
+@jwt_required()
+def get_all_tags():
+    """Return all unique tags across all jobs"""
+    import json
+    conn = get_connection()
+    rows = conn.execute('SELECT tags FROM jobs').fetchall()
+    conn.close()
+    all_tags = set()
+    for row in rows:
+        try:
+            tags = json.loads(row['tags'] or '[]')
+            all_tags.update(tags)
+        except:
+            pass
+    return jsonify(sorted(list(all_tags)))

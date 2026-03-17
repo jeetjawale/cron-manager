@@ -4,9 +4,12 @@ import { createJob, updateJob, generateCron } from '../api'
 const BLANK = {
   name:'', command:'', job_type:'shell',
   http_url:'', http_method:'GET', http_headers:'{}', http_body:'',
+  ssh_host:'', ssh_port:22, ssh_user:'', ssh_password:'', ssh_key_path:'',
   cron_expr:'', enabled:1, depends_on:'',
-  retry_count:0, retry_delay:60,
-  notify_on_fail:0, notify_on_recover:0
+  retry_count:0, retry_delay:60, timeout_seconds:0,
+  env_vars:'{}',
+  notify_on_fail: 0, notify_on_recover: 0,
+  tags: '[]',
 }
 
 const Field = ({ label, children }) => (
@@ -16,23 +19,114 @@ const Field = ({ label, children }) => (
   </div>
 )
 
-const METHODS = ['GET','POST','PUT','PATCH','DELETE','HEAD']
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
+
+function TagsInput({ value, onChange }) {
+  const [input, setInput] = useState('')
+  const tags = (() => { try { return JSON.parse(value || '[]') } catch { return [] } })()
+
+  const add = () => {
+    const t = input.trim().toLowerCase().replace(/\s+/g, '-')
+    if (!t || tags.includes(t)) { setInput(''); return }
+    onChange(JSON.stringify([...tags, t]))
+    setInput('')
+  }
+
+  const remove = (t) => onChange(JSON.stringify(tags.filter(x => x !== t)))
+
+  return (
+    <div>
+      <div style={{ display:'flex', flexWrap:'wrap', gap:5, marginBottom:6 }}>
+        {tags.map(t => (
+          <span key={t} style={{
+            display:'inline-flex', alignItems:'center', gap:4,
+            padding:'2px 8px', borderRadius:10, fontSize:12,
+            background:'var(--elevated)', color:'var(--t2)',
+            border:'1px solid var(--border)'
+          }}>
+            #{t}
+            <button onClick={() => remove(t)} style={{
+              background:'none', border:'none', cursor:'pointer',
+              color:'var(--t3)', padding:0, lineHeight:1, fontSize:12
+            }}>✕</button>
+          </span>
+        ))}
+      </div>
+      <div style={{ display:'flex', gap:6 }}>
+        <input className="inp" value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && add()}
+          placeholder="add tag, press Enter"
+          style={{ flex:1 }}
+        />
+        <button className="btn btn-g" onClick={add}
+          style={{ padding:'7px 12px', fontSize:12 }}>
+          Add
+        </button>
+      </div>
+    </div>
+  )
+}
+
+
+function EnvVarsEditor({ value, onChange }) {
+  const [pairs, setPairs] = useState(() => {
+    try {
+      const obj = JSON.parse(value || '{}')
+      return Object.entries(obj).map(([k, v]) => ({ k, v }))
+    } catch { return [] }
+  })
+
+  const update = (newPairs) => {
+    setPairs(newPairs)
+    const obj = {}
+    newPairs.forEach(({ k, v }) => { if (k.trim()) obj[k.trim()] = v })
+    onChange(JSON.stringify(obj))
+  }
+
+  const add    = ()        => update([...pairs, { k:'', v:'' }])
+  const remove = (i)       => update(pairs.filter((_, j) => j !== i))
+  const change = (i, f, v) => update(pairs.map((p, j) => j === i ? { ...p, [f]: v } : p))
+
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
+      {pairs.map(({ k, v }, i) => (
+        <div key={i} style={{ display:'flex', gap:5, alignItems:'center' }}>
+          <input className="inp mono" value={k} placeholder="KEY"
+            onChange={e => change(i, 'k', e.target.value)}
+            style={{ flex:1 }} />
+          <input className="inp mono" value={v} placeholder="value"
+            onChange={e => change(i, 'v', e.target.value)}
+            style={{ flex:2 }} />
+          <button className="btn-ico" onClick={() => remove(i)} style={{ flexShrink:0 }}
+            onMouseOver={e => e.currentTarget.style.color='var(--red)'}
+            onMouseOut={e => e.currentTarget.style.color='var(--t3)'}>
+            <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      ))}
+      <button className="btn btn-g" onClick={add}
+        style={{ alignSelf:'flex-start', padding:'5px 12px', fontSize:12, marginTop:2 }}>
+        + Add Variable
+      </button>
+    </div>
+  )
+}
 
 export default function JobModal({ job, jobs, onClose, onSaved }) {
-  const [form, setForm]   = useState(job ? { ...BLANK, ...job, depends_on: job.depends_on||'' } : BLANK)
-  const [ai, setAi]       = useState({ text:'', loading:false, hint:'', ok:null })
+  const [form, setForm]     = useState(job ? { ...BLANK, ...job, depends_on: job.depends_on||'' } : BLANK)
+  const [ai, setAi]         = useState({ text:'', loading:false, hint:'', ok:null })
   const [saving, setSaving] = useState(false)
-  const [ready, setReady] = useState(false)
-  const [tab, setTab]     = useState(job?.job_type || 'shell')
+  const [ready, setReady]   = useState(false)
+  const [tab, setTab]       = useState(job?.job_type || 'shell')
 
   useEffect(() => { requestAnimationFrame(() => setReady(true)) }, [])
 
-  const close = () => { setReady(false); setTimeout(onClose, 180) }
-  const set   = (k,v) => setForm(f => ({ ...f, [k]:v }))
-
-  const switchTab = (t) => {
-    setTab(t); set('job_type', t)
-  }
+  const close     = () => { setReady(false); setTimeout(onClose, 180) }
+  const set       = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const switchTab = (t) => { setTab(t); set('job_type', t) }
 
   const runAI = async () => {
     if (!ai.text.trim()) return
@@ -55,6 +149,15 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     }
     if (form.job_type === 'http' && !form.http_url.trim()) {
       alert('URL is required for HTTP jobs'); return
+    }
+    if (form.job_type === 'ssh' && !form.ssh_host.trim()) {
+      alert('Host is required for SSH jobs'); return
+    }
+    if (form.job_type === 'docker' && !form.ssh_host.trim()) {
+      alert('Container name is required for Docker jobs'); return
+    }
+    if (form.job_type === 'port' && !form.ssh_host.trim()) {
+      alert('Host is required for port monitor jobs'); return
     }
     setSaving(true)
     try {
@@ -83,7 +186,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
       display:'flex', alignItems:'center', justifyContent:'center', padding:16,
     }} onClick={close}>
 
-      <div onClick={e=>e.stopPropagation()} className={ready?'a-pop':''}
+      <div onClick={e => e.stopPropagation()} className={ready ? 'a-pop' : ''}
         style={{
           width:'100%', maxWidth:460,
           background:'var(--surface)',
@@ -113,7 +216,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                 {job ? 'Edit Job' : 'New Job'}
               </p>
               <p style={{ fontSize:11, color:'var(--t3)' }}>
-                {job ? `ID #${job.id}` : 'Schedule a command or HTTP request'}
+                {job ? `ID #${job.id}` : 'Schedule a command, HTTP request or SSH job'}
               </p>
             </div>
           </div>
@@ -125,12 +228,14 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
         </div>
 
         {/* Body */}
-        <div style={{ padding:'14px 16px', display:'flex', flexDirection:'column', gap:13, maxHeight:'calc(92vh - 120px)', overflowY:'auto' }}>
+        <div style={{
+          padding:'14px 16px', display:'flex', flexDirection:'column',
+          gap:13, maxHeight:'calc(92vh - 120px)', overflowY:'auto'
+        }}>
 
-          {/* Job name */}
           <Field label="Job Name">
             <input className="inp" value={form.name}
-              onChange={e=>set('name',e.target.value)} placeholder="Daily Backup" />
+              onChange={e => set('name', e.target.value)} placeholder="Daily Backup" />
           </Field>
 
           {/* Type tabs */}
@@ -140,47 +245,130 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               display:'flex', background:'var(--bg)',
               border:'1px solid var(--border)', borderRadius:'var(--r-md)', padding:3, gap:2
             }}>
-              <T k="shell" label="🖥  Shell Command" />
-              <T k="http"  label="🌐  HTTP Request" />
+              <T k="shell"  label="🖥 Shell"  />
+              <T k="http"   label="🌐 HTTP"   />
+              <T k="ssh"    label="🔐 SSH"    />
+              <T k="docker" label="🐳 Docker" />
+              <T k="port"   label="🔌 Port"   />
             </div>
           </div>
 
-          {/* Shell fields */}
+          {/* Shell */}
           {tab === 'shell' && (
             <Field label="Command">
               <input className="inp mono" value={form.command}
-                onChange={e=>set('command',e.target.value)} placeholder="/usr/bin/backup.sh" />
+                onChange={e => set('command', e.target.value)} placeholder="/usr/bin/backup.sh" />
             </Field>
           )}
 
-          {/* HTTP fields */}
+          {/* HTTP */}
           {tab === 'http' && (
             <>
               <Field label="URL">
                 <input className="inp" value={form.http_url}
-                  onChange={e=>set('http_url',e.target.value)} placeholder="https://api.example.com/ping" />
+                  onChange={e => set('http_url', e.target.value)} placeholder="https://api.example.com/ping" />
               </Field>
               <div style={{ display:'grid', gridTemplateColumns:'120px 1fr', gap:10 }}>
                 <Field label="Method">
-                  <select className="inp" value={form.http_method} onChange={e=>set('http_method',e.target.value)}>
+                  <select className="inp" value={form.http_method} onChange={e => set('http_method', e.target.value)}>
                     {METHODS.map(m => <option key={m}>{m}</option>)}
                   </select>
                 </Field>
                 <Field label="Headers (JSON)">
                   <input className="inp mono" value={form.http_headers}
-                    onChange={e=>set('http_headers',e.target.value)} placeholder='{"Authorization":"Bearer ..."}' />
+                    onChange={e => set('http_headers', e.target.value)}
+                    placeholder='{"Authorization":"Bearer ..."}' />
                 </Field>
               </div>
               <Field label="Request Body">
                 <textarea className="inp mono" value={form.http_body}
-                  onChange={e=>set('http_body',e.target.value)}
+                  onChange={e => set('http_body', e.target.value)}
                   placeholder='{"key": "value"}'
                   style={{ height:72, resize:'vertical', lineHeight:1.5 }} />
               </Field>
             </>
           )}
 
-          {/* AI + Cron */}
+          {/* SSH */}
+          {tab === 'ssh' && (
+            <>
+              <div style={{ display:'grid', gridTemplateColumns:'1fr 80px', gap:10 }}>
+                <Field label="Host">
+                  <input className="inp mono" value={form.ssh_host}
+                    onChange={e => set('ssh_host', e.target.value)} placeholder="192.168.1.10" />
+                </Field>
+                <Field label="Port">
+                  <input className="inp mono" type="number" value={form.ssh_port}
+                    onChange={e => set('ssh_port', +e.target.value)} />
+                </Field>
+              </div>
+              <Field label="Username">
+                <input className="inp mono" value={form.ssh_user}
+                  onChange={e => set('ssh_user', e.target.value)} placeholder="ubuntu" />
+              </Field>
+              <Field label="Command">
+                <input className="inp mono" value={form.command}
+                  onChange={e => set('command', e.target.value)} placeholder="uptime && df -h" />
+              </Field>
+              <Field label="SSH Key Path">
+                <input className="inp mono" value={form.ssh_key_path}
+                  onChange={e => set('ssh_key_path', e.target.value)} placeholder="/home/jeet/.ssh/id_rsa" />
+              </Field>
+              <Field label="Password (if no key)">
+                <input className="inp" type="password" value={form.ssh_password}
+                  onChange={e => set('ssh_password', e.target.value)} placeholder="••••••••" />
+              </Field>
+            </>
+          )}
+          
+          {/* Docker */}
+          {tab === 'docker' && (
+            <>
+              <Field label="Container Name or ID">
+                <input className="inp mono" value={form.ssh_host}
+                  onChange={e => set('ssh_host', e.target.value)}
+                  placeholder="my-container or abc123def" />
+              </Field>
+              <Field label="Command to run inside container">
+                <input className="inp mono" value={form.command}
+                  onChange={e => set('command', e.target.value)}
+                  placeholder="python manage.py migrate" />
+              </Field>
+              <div style={{
+                padding:'10px 12px', borderRadius:'var(--r-md)',
+                background:'rgba(91,95,199,.07)', border:'1px solid rgba(91,95,199,.2)',
+                fontSize:12, color:'var(--t2)'
+              }}>
+                Runs: <code style={{ fontFamily:"'JetBrains Mono',monospace",
+                  color:'var(--accent-lt)' }}>docker exec &lt;container&gt; &lt;command&gt;</code>
+              </div>
+            </>
+          )}
+          
+          {/* Port monitor */}
+          {tab === 'port' && (
+            <>
+              <Field label="Host / IP">
+                <input className="inp mono" value={form.ssh_host}
+                  onChange={e => set('ssh_host', e.target.value)}
+                  placeholder="192.168.1.1 or example.com" />
+              </Field>
+              <Field label="Port">
+                <input className="inp mono" type="number" value={form.ssh_port}
+                  onChange={e => set('ssh_port', +e.target.value)}
+                  placeholder="80" />
+              </Field>
+              <div style={{
+                padding:'10px 12px', borderRadius:'var(--r-md)',
+                background:'rgba(61,214,140,.07)', border:'1px solid rgba(61,214,140,.2)',
+                fontSize:12, color:'var(--t2)'
+              }}>
+                Checks if the TCP port is open. Succeeds if port responds, fails if closed or unreachable.
+              </div>
+            </>
+          )}
+
+          {/* AI Cron */}
           <div style={{
             background:'rgba(91,95,199,.07)', border:'1px solid rgba(91,95,199,.18)',
             borderRadius:'var(--r-md)', padding:11,
@@ -191,8 +379,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             </p>
             <div style={{ display:'flex', gap:6, marginBottom: ai.hint ? 8 : 0 }}>
               <input className="inp" value={ai.text}
-                onChange={e=>setAi(a=>({...a,text:e.target.value}))}
-                onKeyDown={e=>e.key==='Enter'&&runAI()}
+                onChange={e => setAi(a => ({ ...a, text:e.target.value }))}
+                onKeyDown={e => e.key === 'Enter' && runAI()}
                 placeholder='"every day at midnight"'
                 style={{ flex:1 }}
               />
@@ -211,46 +399,66 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                 fontSize:11.5, fontFamily:"'JetBrains Mono',monospace",
                 color: ai.ok ? 'var(--green)' : 'var(--red)', paddingLeft:2,
               }}>
-                {ai.ok?'✓ ':'✗ '}{ai.hint}
+                {ai.ok ? '✓ ' : '✗ '}{ai.hint}
               </p>
             )}
           </div>
 
           <Field label="Cron Expression">
             <input className="inp mono" value={form.cron_expr}
-              onChange={e=>set('cron_expr',e.target.value)} placeholder="0 9 * * 1-5" />
+              onChange={e => set('cron_expr', e.target.value)} placeholder="0 9 * * 1-5" />
+          </Field>
+          
+          <Field label="Tags">
+            <TagsInput
+              value={form.tags || '[]'}
+              onChange={v => set('tags', v)}
+            />
           </Field>
 
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
             <Field label="Retry Count">
               <input className="inp" type="number" min="0"
-                value={form.retry_count} onChange={e=>set('retry_count',+e.target.value)} />
+                value={form.retry_count} onChange={e => set('retry_count', +e.target.value)} />
             </Field>
             <Field label="Retry Delay (s)">
               <input className="inp" type="number" min="0"
-                value={form.retry_delay} onChange={e=>set('retry_delay',+e.target.value)} />
+                value={form.retry_delay} onChange={e => set('retry_delay', +e.target.value)} />
             </Field>
           </div>
 
+          <Field label="Timeout (s, 0 = none)">
+            <input className="inp" type="number" min="0"
+              value={form.timeout_seconds} onChange={e => set('timeout_seconds', +e.target.value)} />
+          </Field>
+
           <Field label="Depends On">
-            <select className="inp" value={form.depends_on||''} onChange={e=>set('depends_on',e.target.value)}>
+            <select className="inp" value={form.depends_on || ''} onChange={e => set('depends_on', e.target.value)}>
               <option value="">None</option>
-              {jobs.filter(j=>j.id!==job?.id).map(j=>(
+              {jobs.filter(j => j.id !== job?.id).map(j => (
                 <option key={j.id} value={j.id}>{j.name}</option>
               ))}
             </select>
+          </Field>
+
+          {/* Environment Variables */}
+          <Field label="Environment Variables">
+            <EnvVarsEditor
+              value={form.env_vars || '{}'}
+              onChange={v => set('env_vars', v)}
+            />
           </Field>
 
           {/* Notifications */}
           <div>
             <label className="lbl">Notifications</label>
             <div style={{
-              background:'var(--elevated)', borderRadius:'var(--r-md)', overflow:'hidden',
-              border:'1px solid var(--border)',
+              background:'var(--elevated)', borderRadius:'var(--r-md)',
+              overflow:'hidden', border:'1px solid var(--border)',
             }}>
               {[
-                { k:'notify_on_fail',    label:'Notify on failure',  sub:'Get alerted when this job fails' },
-                { k:'notify_on_recover', label:'Notify on recovery', sub:'Get alerted when job recovers after failure' },
+                { k:'notify_on_fail',    label:'Notify on failure',  sub:'Alert when this job fails' },
+                { k:'notify_on_recover', label:'Notify on recovery', sub:'Alert when job recovers' },
               ].map(({ k, label, sub }, i) => (
                 <div key={k} style={{
                   display:'flex', alignItems:'center', justifyContent:'space-between',
@@ -261,7 +469,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                     <p style={{ fontSize:13, fontWeight:500, color:'var(--t1)', marginBottom:1 }}>{label}</p>
                     <p style={{ fontSize:11.5, color:'var(--t3)' }}>{sub}</p>
                   </div>
-                  <div className={`tog ${form[k]?'on':''}`}
+                  <div className={`tog ${form[k] ? 'on' : ''}`}
                     onClick={() => set(k, form[k] ? 0 : 1)} />
                 </div>
               ))}
@@ -282,7 +490,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                 {form.enabled ? 'Will run on schedule' : 'Paused — will not run'}
               </p>
             </div>
-            <div className={`tog ${form.enabled?'on':''}`}
+            <div className={`tog ${form.enabled ? 'on' : ''}`}
               onClick={() => set('enabled', form.enabled ? 0 : 1)} />
           </div>
         </div>

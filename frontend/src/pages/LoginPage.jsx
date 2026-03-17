@@ -19,7 +19,7 @@ export default function LoginPage() {
         ? 'http://localhost:5000/api/auth/login'
         : 'http://localhost:5000/api/auth/register'
       const r = await axios.post(url, form)
-      login(r.data.token, r.data.username)
+      login(r.data.token, r.data.username, r.data.role || 'user')
     } catch (e) {
       setError(e.response?.data?.error || 'Something went wrong')
     }
