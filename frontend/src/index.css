@@ -1,0 +1,188 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:         #0c0c10;
+  --bg2:        #101014;
+  --surface:    #141418;
+  --elevated:   #1a1a20;
+  --border:     #1e1e26;
+  --border-hi:  #2a2a36;
+  --accent:     #5b5fc7;
+  --accent-lt:  #7b7fe8;
+  --accent-dim: rgba(91,95,199,0.12);
+  --green:      #3dd68c;
+  --green-dim:  rgba(61,214,140,0.1);
+  --red:        #f06b6b;
+  --red-dim:    rgba(240,107,107,0.1);
+  --amber:      #e8a045;
+  --amber-dim:  rgba(232,160,69,0.1);
+  --t1:         #f0f0f5;
+  --t2:         #8b8b9e;
+  --t3:         #4a4a5e;
+  --r-sm:       6px;
+  --r-md:       9px;
+  --r-lg:       13px;
+  --r-xl:       16px;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  font-family: 'DM Sans', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--t1);
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 10px; }
+
+/* ── Keyframes ── */
+@keyframes up   { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:translateY(0) } }
+@keyframes in   { from { opacity:0 } to { opacity:1 } }
+@keyframes pop  { from { opacity:0; transform:scale(.95) translateY(6px) } to { opacity:1; transform:scale(1) translateY(0) } }
+@keyframes spin { to   { transform:rotate(360deg) } }
+@keyframes blink{ 0%,100%{opacity:1} 50%{opacity:.3} }
+@keyframes shimmer {
+  0%   { background-position: -600px 0 }
+  100% { background-position:  600px 0 }
+}
+
+.a-up  { animation: up  .28s cubic-bezier(.22,1,.36,1) both }
+.a-in  { animation: in  .18s ease both }
+.a-pop { animation: pop .25s cubic-bezier(.34,1.4,.64,1) both }
+
+.d1 { animation-delay: .04s }
+.d2 { animation-delay: .08s }
+.d3 { animation-delay: .12s }
+.d4 { animation-delay: .16s }
+.d5 { animation-delay: .20s }
+.d6 { animation-delay: .24s }
+
+/* ── Skeleton ── */
+.skel {
+  background: linear-gradient(90deg, var(--surface) 25%, var(--elevated) 50%, var(--surface) 75%);
+  background-size: 600px 100%;
+  animation: shimmer 1.5s ease infinite;
+  border-radius: var(--r-md);
+}
+
+/* ── Status dot ── */
+.dot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  background: var(--t3);
+}
+.dot.live { background: var(--green); animation: blink 2.5s ease infinite; }
+
+/* ── Toggle ── */
+.tog {
+  width: 34px; height: 20px; border-radius: 10px;
+  background: var(--border-hi); position: relative;
+  cursor: pointer; flex-shrink: 0; transition: background .2s;
+  border: 1px solid var(--border-hi);
+}
+.tog.on { background: var(--accent); border-color: var(--accent); }
+.tog::after {
+  content:''; position:absolute; top:2px; left:2px;
+  width:14px; height:14px; border-radius:7px;
+  background:#fff; transition:left .2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,.4);
+}
+.tog.on::after { left:16px; }
+
+/* ── Badge ── */
+.badge {
+  display: inline-flex; align-items: center;
+  font-size: 11px; font-weight: 500; letter-spacing: .01em;
+  padding: 2px 7px; border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace; white-space: nowrap;
+}
+.b-accent { background:var(--accent-dim); color:var(--accent-lt); }
+.b-green  { background:var(--green-dim);  color:var(--green); }
+.b-red    { background:var(--red-dim);    color:var(--red); }
+.b-amber  { background:var(--amber-dim);  color:var(--amber); }
+.b-gray   { background:rgba(255,255,255,.06); color:var(--t2); }
+
+/* ── Card ── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  transition: border-color .15s;
+}
+.card:hover { border-color: var(--border-hi); }
+
+/* ── Input ── */
+.inp {
+  width: 100%; background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 8px 11px; color: var(--t1);
+  font-family: inherit; font-size: 13.5px; outline: none;
+  transition: border-color .15s, box-shadow .15s;
+  -webkit-appearance: none;
+}
+.inp:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(91,95,199,.15);
+}
+.inp::placeholder { color: var(--t3); }
+.inp.mono { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; }
+
+select.inp { cursor: pointer; }
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; border: none; cursor: pointer;
+  font-family: inherit; font-weight: 500; letter-spacing: -.01em;
+  border-radius: var(--r-md); transition: all .14s; white-space: nowrap;
+}
+.btn:active { transform: scale(.97); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn:disabled:active { transform: none; }
+
+.btn-p {
+  background: var(--accent); color: #fff;
+  padding: 7px 15px; font-size: 13.5px;
+}
+.btn-p:hover:not(:disabled) { background: var(--accent-lt); }
+
+.btn-g {
+  background: transparent; color: var(--t2);
+  border: 1px solid var(--border);
+  padding: 7px 15px; font-size: 13.5px;
+}
+.btn-g:hover { background: var(--elevated); color: var(--t1); border-color: var(--border-hi); }
+
+.btn-ico {
+  background: transparent; border: 1px solid transparent;
+  color: var(--t3); padding: 5px; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.btn-ico:hover { background: var(--elevated); border-color: var(--border); color: var(--t1); }
+
+/* ── Field label ── */
+.lbl {
+  display: block; font-size: 11.5px; font-weight: 500;
+  color: var(--t2); letter-spacing: .04em; margin-bottom: 5px;
+  text-transform: uppercase;
+}
+
+/* ── Divider ── */
+.div { height: 1px; background: var(--border); }
+
+/* ── Stat card ── */
+.stat {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-md); padding: 13px 16px;
+}

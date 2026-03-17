@@ -1,0 +1,17 @@
+[Unit]
+Description=Cron Manager Backend (Flask)
+After=network.target
+
+[Service]
+Type=simple
+User=YOUR_USERNAME
+WorkingDirectory=/home/YOUR_USERNAME/Projects/cron-manager/backend
+ExecStart=/home/YOUR_USERNAME/Projects/cron-manager/backend/venv/bin/python app.py
+EnvironmentFile=/home/YOUR_USERNAME/Projects/cron-manager/backend/.env
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

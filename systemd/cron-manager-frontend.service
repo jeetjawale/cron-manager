@@ -1,0 +1,16 @@
+[Unit]
+Description=Cron Manager Frontend (Vite Preview)
+After=network.target cron-manager-backend.service
+
+[Service]
+Type=simple
+User=YOUR_USERNAME
+WorkingDirectory=/home/YOUR_USERNAME/Projects/cron-manager/frontend
+ExecStart=/usr/bin/npm run preview -- --port 4173
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

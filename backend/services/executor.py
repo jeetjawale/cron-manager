@@ -1,0 +1,222 @@
+import subprocess
+import psutil
+import requests as req_lib
+import json
+import time
+from datetime import datetime
+from models.database import get_connection
+
+socketio = None
+
+def set_socketio(sio):
+    global socketio
+    socketio = sio
+
+def emit_log(job_id, data):
+    if socketio:
+        socketio.emit('job_log', {'job_id': job_id, **data})
+
+def run_job(job, triggered_by='scheduler'):
+    if isinstance(job, dict):
+        job_data = job
+    else:
+        job_data = dict(job)
+
+    job_type = job_data.get('job_type', 'shell')
+
+    emit_log(job_data['id'], {'type': 'start', 'triggered_by': triggered_by})
+
+    if job_type == 'http':
+        return _run_http(job_data, triggered_by)
+    elif job_type == 'ssh':
+        return _run_ssh(job_data, triggered_by)
+    else:
+        return _run_shell(job_data, triggered_by)
+
+
+def _run_shell(job, triggered_by):
+    job_id     = job['id']
+    command    = job.get('command', '')
+    timeout    = job.get('timeout_seconds') or 0
+    started_at = datetime.now().isoformat()
+    cpu_s, mem_s = [], []
+    all_stdout = []
+
+    try:
+        proc = subprocess.Popen(
+            command, shell=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        try:
+            ps = psutil.Process(proc.pid)
+            while proc.poll() is None:
+                cpu_s.append(ps.cpu_percent(interval=0.5))
+                mem_s.append(ps.memory_info().rss / 1024 / 1024)
+                # Stream output
+                line = proc.stdout.readline()
+                if line:
+                    decoded = line.decode(errors='replace')
+                    all_stdout.append(decoded)
+                    emit_log(job_id, {'type': 'stdout', 'data': decoded})
+        except psutil.NoSuchProcess:
+            pass
+
+        stdout, stderr = proc.communicate()
+        remaining = stdout.decode(errors='replace')
+        if remaining:
+            all_stdout.append(remaining)
+            emit_log(job_id, {'type': 'stdout', 'data': remaining})
+
+        exit_code = proc.returncode
+
+    except Exception as e:
+        remaining, stderr, exit_code = '', str(e).encode(), -1
+
+    stderr_str = stderr.decode(errors='replace') if isinstance(stderr, bytes) else stderr
+    if stderr_str:
+        emit_log(job_id, {'type': 'stderr', 'data': stderr_str})
+
+    result = {
+        'job_id':     job_id,
+        'started_at': started_at,
+        'ended_at':   datetime.now().isoformat(),
+        'exit_code':  exit_code,
+        'stdout':     ''.join(all_stdout),
+        'stderr':     stderr_str,
+        'cpu_used':   round(sum(cpu_s)/len(cpu_s), 2) if cpu_s else 0,
+        'mem_used':   round(sum(mem_s)/len(mem_s), 2) if mem_s else 0,
+        'triggered_by': triggered_by,
+    }
+    emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
+    _save_and_notify(job, result)
+    return result
+
+
+def _run_http(job, triggered_by):
+    job_id     = job['id']
+    url        = job.get('http_url', '')
+    method     = job.get('http_method', 'GET').upper()
+    started_at = datetime.now().isoformat()
+
+    try:
+        headers = json.loads(job.get('http_headers') or '{}')
+    except:
+        headers = {}
+
+    body = job.get('http_body', '')
+    emit_log(job_id, {'type': 'stdout', 'data': f"→ {method} {url}\n"})
+
+    try:
+        t0   = time.time()
+        resp = req_lib.request(method, url, headers=headers, data=body or None, timeout=30)
+        elapsed = round(time.time() - t0, 3)
+        exit_code = 0 if resp.status_code < 400 else 1
+        stdout = f"HTTP {resp.status_code} {resp.reason}\nTime: {elapsed}s\n\n{resp.text[:4000]}"
+        stderr = '' if exit_code == 0 else f"HTTP {resp.status_code}"
+    except Exception as e:
+        exit_code, stdout, stderr = 1, '', str(e)
+
+    emit_log(job_id, {'type': 'stdout', 'data': stdout})
+    if stderr:
+        emit_log(job_id, {'type': 'stderr', 'data': stderr})
+
+    result = {
+        'job_id': job_id, 'started_at': started_at,
+        'ended_at': datetime.now().isoformat(),
+        'exit_code': exit_code, 'stdout': stdout, 'stderr': stderr,
+        'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
+    }
+    emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
+    _save_and_notify(job, result)
+    return result
+
+
+def _run_ssh(job, triggered_by):
+    job_id     = job['id']
+    started_at = datetime.now().isoformat()
+    stdout_buf = []
+
+    try:
+        import paramiko
+        client = paramiko.SSHClient()
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+        connect_args = {
+            'hostname': job.get('ssh_host', ''),
+            'port':     int(job.get('ssh_port') or 22),
+            'username': job.get('ssh_user', ''),
+            'timeout':  int(job.get('timeout_seconds') or 30) or 30,
+        }
+
+        key_path = job.get('ssh_key_path', '')
+        password = job.get('ssh_password', '')
+
+        if key_path:
+            connect_args['key_filename'] = key_path
+        elif password:
+            connect_args['password'] = password
+
+        emit_log(job_id, {'type': 'stdout', 'data': f"→ SSH {connect_args['username']}@{connect_args['hostname']}:{connect_args['port']}\n"})
+
+        client.connect(**connect_args)
+        stdin, stdout, stderr_stream = client.exec_command(job.get('command', ''))
+
+        for line in stdout:
+            stdout_buf.append(line)
+            emit_log(job_id, {'type': 'stdout', 'data': line})
+
+        stderr_buf = ''.join(stderr_stream.readlines())
+        exit_code  = stdout.channel.recv_exit_status()
+        client.close()
+
+        if stderr_buf:
+            emit_log(job_id, {'type': 'stderr', 'data': stderr_buf})
+
+        result = {
+            'job_id': job_id, 'started_at': started_at,
+            'ended_at': datetime.now().isoformat(),
+            'exit_code': exit_code,
+            'stdout': ''.join(stdout_buf),
+            'stderr': stderr_buf,
+            'cpu_used': 0, 'mem_used': 0,
+            'triggered_by': triggered_by,
+        }
+
+    except Exception as e:
+        msg = str(e)
+        emit_log(job_id, {'type': 'stderr', 'data': msg})
+        result = {
+            'job_id': job_id, 'started_at': started_at,
+            'ended_at': datetime.now().isoformat(),
+            'exit_code': -1, 'stdout': '', 'stderr': msg,
+            'cpu_used': 0, 'mem_used': 0,
+            'triggered_by': triggered_by,
+        }
+
+    emit_log(job_id, {'type': 'done', 'exit_code': result['exit_code']})
+    _save_and_notify(job, result)
+    return result
+
+
+def _save_and_notify(job, result):
+    conn = get_connection()
+    conn.execute("""
+        INSERT INTO executions
+        (job_id,started_at,ended_at,exit_code,stdout,stderr,cpu_used,mem_used,triggered_by)
+        VALUES (:job_id,:started_at,:ended_at,:exit_code,:stdout,:stderr,:cpu_used,:mem_used,:triggered_by)
+    """, result)
+
+    prev_status = job.get('last_status', 'unknown')
+    new_status  = 'success' if result['exit_code'] == 0 else 'failed'
+    conn.execute('UPDATE jobs SET last_status=? WHERE id=?', (new_status, job['id']))
+    conn.commit()
+    conn.close()
+
+    try:
+        from services.notifier import notify
+        if new_status == 'failed' and job.get('notify_on_fail'):
+            notify(f"❌ Job Failed: *{job['name']}*\n`{job.get('command') or job.get('http_url') or job.get('ssh_host')}`\n\n{result['stderr'][:300]}")
+        elif new_status == 'success' and prev_status == 'failed' and job.get('notify_on_recover'):
+            notify(f"✅ Job Recovered: *{job['name']}* is working again")
+    except Exception as e:
+        print(f"Notify error: {e}")
