@@ -73,3 +73,4 @@ export const runPipeline     = (id)     => api.post(`/pipelines/${id}/run`)
 export const getPipelineRuns = (id) => api.get(`/pipelines/${id}/runs`)
 
 export const updateUserRole = (id, role) => api.put(`/auth/users/${id}/role`, { role })
+export const checkCommand = (command) => api.post('/jobs/check-command', { command })

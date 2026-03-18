@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from models.database import get_connection
 from services.scheduler import schedule_job, unschedule_job
+from services.sanitizer import sanitize_command
 
 jobs_bp = Blueprint('jobs', __name__)
 
@@ -76,8 +77,14 @@ def create_job():
     username = get_jwt_identity()
     user     = _get_user(username)
     p        = _payload(request.json)
-    p['user_id'] = user['id'] if user else None
 
+    # Sanitize shell commands on save
+    if p['job_type'] == 'shell':
+        is_safe, reason = sanitize_command(p.get('command', ''))
+        if not is_safe:
+            return jsonify({'error': f'Command blocked: {reason}'}), 400
+
+    p['user_id'] = user['id'] if user else None
     conn = get_connection()
     cur  = conn.execute("""
         INSERT INTO jobs
@@ -102,6 +109,12 @@ def create_job():
 @jwt_required()
 def update_job(jid):
     p = {**_payload(request.json), 'id': jid}
+
+    # Sanitize shell commands on save
+    if p['job_type'] == 'shell':
+        is_safe, reason = sanitize_command(p.get('command', ''))
+        if not is_safe:
+            return jsonify({'error': f'Command blocked: {reason}'}), 400
     conn = get_connection()
     conn.execute("""
         UPDATE jobs SET name=:name,command=:command,job_type=:job_type,
@@ -210,3 +223,16 @@ def get_all_tags():
         except:
             pass
     return jsonify(sorted(list(all_tags)))
+ 
+@jobs_bp.route('/check-command', methods=['POST'])
+@jwt_required()
+def check_command():
+    from services.sanitizer import sanitize_command, get_warnings
+    command = request.json.get('command', '')
+    is_safe, reason   = sanitize_command(command)
+    warnings          = get_warnings(command) if is_safe else []
+    return jsonify({
+        'safe':     is_safe,
+        'reason':   reason,
+        'warnings': warnings
+    })    

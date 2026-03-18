@@ -5,6 +5,7 @@ import json
 import time
 from datetime import datetime
 from models.database import get_connection
+from services.sanitizer import sanitize_command, get_warnings
 
 socketio = None
 
@@ -38,15 +39,41 @@ def _run_shell(job, triggered_by):
     job_id     = job['id']
     command    = job.get('command', '')
     started_at = datetime.now().isoformat()
-    cpu_s, mem_s = [], []
-    all_stdout = []
 
-    # Build environment with job's env vars injected
-    import os, json as _json
-    env = os.environ.copy()
+    # ── Sanitize command ──
+    is_safe, reason = sanitize_command(command)
+    if not is_safe:
+        result = {
+            'job_id':       job_id,
+            'started_at':   started_at,
+            'ended_at':     datetime.now().isoformat(),
+            'exit_code':    -2,
+            'stdout':       '',
+            'stderr':       f'BLOCKED: {reason}',
+            'cpu_used':     0,
+            'mem_used':     0,
+            'triggered_by': triggered_by,
+        }
+        emit_log(job_id, {'type': 'stderr', 'data': f'⛔ Command blocked: {reason}'})
+        emit_log(job_id, {'type': 'done',   'exit_code': -2})
+        _save_and_notify(job, result)
+        return result
+
+    # Log warnings (non-blocking)
+    warnings = get_warnings(command)
+    for w in warnings:
+        emit_log(job_id, {'type': 'stdout', 'data': f'⚠️  Warning: {w}\n'})
+
+    cpu_s, mem_s = [], []
+    all_stdout   = []
+
+    # Build env with job vars
+    import os as _os
+    import json as _json
+    env = _os.environ.copy()
     try:
         extra = _json.loads(job.get('env_vars') or '{}')
-        env.update({ str(k): str(v) for k, v in extra.items() })
+        env.update({str(k): str(v) for k, v in extra.items()})
     except Exception:
         pass
 

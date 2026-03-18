@@ -208,3 +208,11 @@ __marimo__/
 
 
 *.zip
+
+
+# CronManager specific
+backend/cron_manager.db
+backend/venv/
+frontend/node_modules/
+frontend/dist/
+backend/logs/

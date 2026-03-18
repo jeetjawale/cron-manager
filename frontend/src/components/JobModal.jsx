@@ -1,5 +1,13 @@
-import { useState, useEffect } from 'react'
-import { createJob, updateJob, generateCron } from '../api'
+import { useState, useEffect, useCallback } from 'react'
+import { createJob, updateJob, generateCron, checkCommand } from '../api'
+
+function debounce(fn, ms) {
+  let timer
+  return (...args) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => fn(...args), ms)
+  }
+}
 
 const BLANK = {
   name:'', command:'', job_type:'shell',
@@ -7,9 +15,7 @@ const BLANK = {
   ssh_host:'', ssh_port:22, ssh_user:'', ssh_password:'', ssh_key_path:'',
   cron_expr:'', enabled:1, depends_on:'',
   retry_count:0, retry_delay:60, timeout_seconds:0,
-  env_vars:'{}',
-  notify_on_fail: 0, notify_on_recover: 0,
-  tags: '[]',
+  env_vars:'{}', notify_on_fail:0, notify_on_recover:0, tags:'[]',
 }
 
 const Field = ({ label, children }) => (
@@ -19,21 +25,17 @@ const Field = ({ label, children }) => (
   </div>
 )
 
-const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
+const METHODS = ['GET','POST','PUT','PATCH','DELETE','HEAD']
 
 function TagsInput({ value, onChange }) {
   const [input, setInput] = useState('')
   const tags = (() => { try { return JSON.parse(value || '[]') } catch { return [] } })()
-
   const add = () => {
     const t = input.trim().toLowerCase().replace(/\s+/g, '-')
     if (!t || tags.includes(t)) { setInput(''); return }
-    onChange(JSON.stringify([...tags, t]))
-    setInput('')
+    onChange(JSON.stringify([...tags, t])); setInput('')
   }
-
   const remove = (t) => onChange(JSON.stringify(tags.filter(x => x !== t)))
-
   return (
     <div>
       <div style={{ display:'flex', flexWrap:'wrap', gap:5, marginBottom:6 }}>
@@ -55,19 +57,14 @@ function TagsInput({ value, onChange }) {
       <div style={{ display:'flex', gap:6 }}>
         <input className="inp" value={input}
           onChange={e => setInput(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && add()}
-          placeholder="add tag, press Enter"
-          style={{ flex:1 }}
-        />
+          onKeyDown={e => e.key==='Enter' && add()}
+          placeholder="add tag, press Enter" style={{ flex:1 }} />
         <button className="btn btn-g" onClick={add}
-          style={{ padding:'7px 12px', fontSize:12 }}>
-          Add
-        </button>
+          style={{ padding:'7px 12px', fontSize:12 }}>Add</button>
       </div>
     </div>
   )
 }
-
 
 function EnvVarsEditor({ value, onChange }) {
   const [pairs, setPairs] = useState(() => {
@@ -76,28 +73,23 @@ function EnvVarsEditor({ value, onChange }) {
       return Object.entries(obj).map(([k, v]) => ({ k, v }))
     } catch { return [] }
   })
-
   const update = (newPairs) => {
     setPairs(newPairs)
     const obj = {}
     newPairs.forEach(({ k, v }) => { if (k.trim()) obj[k.trim()] = v })
     onChange(JSON.stringify(obj))
   }
-
   const add    = ()        => update([...pairs, { k:'', v:'' }])
   const remove = (i)       => update(pairs.filter((_, j) => j !== i))
-  const change = (i, f, v) => update(pairs.map((p, j) => j === i ? { ...p, [f]: v } : p))
-
+  const change = (i, f, v) => update(pairs.map((p, j) => j===i ? {...p,[f]:v} : p))
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
       {pairs.map(({ k, v }, i) => (
         <div key={i} style={{ display:'flex', gap:5, alignItems:'center' }}>
           <input className="inp mono" value={k} placeholder="KEY"
-            onChange={e => change(i, 'k', e.target.value)}
-            style={{ flex:1 }} />
+            onChange={e => change(i,'k',e.target.value)} style={{ flex:1 }} />
           <input className="inp mono" value={v} placeholder="value"
-            onChange={e => change(i, 'v', e.target.value)}
-            style={{ flex:2 }} />
+            onChange={e => change(i,'v',e.target.value)} style={{ flex:2 }} />
           <button className="btn-ico" onClick={() => remove(i)} style={{ flexShrink:0 }}
             onMouseOver={e => e.currentTarget.style.color='var(--red)'}
             onMouseOut={e => e.currentTarget.style.color='var(--t3)'}>
@@ -116,11 +108,27 @@ function EnvVarsEditor({ value, onChange }) {
 }
 
 export default function JobModal({ job, jobs, onClose, onSaved }) {
-  const [form, setForm]     = useState(job ? { ...BLANK, ...job, depends_on: job.depends_on||'' } : BLANK)
-  const [ai, setAi]         = useState({ text:'', loading:false, hint:'', ok:null })
-  const [saving, setSaving] = useState(false)
-  const [ready, setReady]   = useState(false)
-  const [tab, setTab]       = useState(job?.job_type || 'shell')
+  const [form, setForm]       = useState(job ? { ...BLANK, ...job, depends_on: job.depends_on||'' } : BLANK)
+  const [ai, setAi]           = useState({ text:'', loading:false, hint:'', ok:null })
+  const [saving, setSaving]   = useState(false)
+  const [ready, setReady]     = useState(false)
+  const [tab, setTab]         = useState(job?.job_type || 'shell')
+
+  // ← MUST be inside the component
+  const [cmdStatus, setCmdStatus] = useState({ blocked:false, reason:'', warnings:[] })
+
+  const checkCmd = useCallback(
+    debounce(async (cmd) => {
+      if (!cmd.trim() || cmd.length < 3) {
+        setCmdStatus({ blocked:false, reason:'', warnings:[] }); return
+      }
+      try {
+        const r = await checkCommand(cmd)
+        setCmdStatus({ blocked:!r.data.safe, reason:r.data.reason, warnings:r.data.warnings||[] })
+      } catch { /* ignore */ }
+    }, 500),
+    []
+  )
 
   useEffect(() => { requestAnimationFrame(() => setReady(true)) }, [])
 
@@ -144,21 +152,12 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     if (!form.name.trim() || !form.cron_expr.trim()) {
       alert('Name and cron expression are required'); return
     }
-    if (form.job_type === 'shell' && !form.command.trim()) {
-      alert('Command is required for shell jobs'); return
-    }
-    if (form.job_type === 'http' && !form.http_url.trim()) {
-      alert('URL is required for HTTP jobs'); return
-    }
-    if (form.job_type === 'ssh' && !form.ssh_host.trim()) {
-      alert('Host is required for SSH jobs'); return
-    }
-    if (form.job_type === 'docker' && !form.ssh_host.trim()) {
-      alert('Container name is required for Docker jobs'); return
-    }
-    if (form.job_type === 'port' && !form.ssh_host.trim()) {
-      alert('Host is required for port monitor jobs'); return
-    }
+    if (form.job_type === 'shell'  && !form.command.trim())   { alert('Command required'); return }
+    if (form.job_type === 'http'   && !form.http_url.trim())  { alert('URL required'); return }
+    if (form.job_type === 'ssh'    && !form.ssh_host.trim())  { alert('Host required'); return }
+    if (form.job_type === 'docker' && !form.ssh_host.trim())  { alert('Container name required'); return }
+    if (form.job_type === 'port'   && !form.ssh_host.trim())  { alert('Host required'); return }
+    if (cmdStatus.blocked) { alert('Fix the blocked command before saving'); return }
     setSaving(true)
     try {
       const p = { ...form, depends_on: form.depends_on || null, enabled: form.enabled ? 1 : 0 }
@@ -189,8 +188,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
       <div onClick={e => e.stopPropagation()} className={ready ? 'a-pop' : ''}
         style={{
           width:'100%', maxWidth:460,
-          background:'var(--surface)',
-          border:'1px solid var(--border-hi)',
+          background:'var(--surface)', border:'1px solid var(--border-hi)',
           borderRadius:'var(--r-xl)', overflow:'hidden',
           boxShadow:'0 24px 60px rgba(0,0,0,.6)',
           opacity: ready ? 1 : 0,
@@ -207,8 +205,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               background:'var(--accent-dim)',
               display:'flex', alignItems:'center', justifyContent:'center',
             }}>
-              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="var(--accent-lt)" strokeWidth="2">
-                <circle cx="12" cy="12" r="10"/><polyline points="12,6 12,12 16,14"/>
+              <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
+                stroke="var(--accent-lt)" strokeWidth="2">
+                <circle cx="12" cy="12" r="10"/>
+                <polyline points="12,6 12,12 16,14"/>
               </svg>
             </div>
             <div>
@@ -221,7 +221,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             </div>
           </div>
           <button className="btn-ico" onClick={close}>
-            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" strokeWidth="2">
               <path d="M18 6 6 18M6 6l12 12"/>
             </svg>
           </button>
@@ -255,10 +256,30 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
 
           {/* Shell */}
           {tab === 'shell' && (
-            <Field label="Command">
-              <input className="inp mono" value={form.command}
-                onChange={e => set('command', e.target.value)} placeholder="/usr/bin/backup.sh" />
-            </Field>
+            <>
+              <Field label="Command">
+                <input className="inp mono" value={form.command}
+                  onChange={e => { set('command', e.target.value); checkCmd(e.target.value) }}
+                  placeholder="/usr/bin/backup.sh" />
+              </Field>
+              {cmdStatus.blocked && (
+                <div className="a-in" style={{
+                  padding:'9px 12px', borderRadius:'var(--r-md)',
+                  background:'var(--red-dim)', borderLeft:'3px solid var(--red)',
+                  fontSize:12.5, color:'var(--red)'
+                }}>⛔ {cmdStatus.reason}</div>
+              )}
+              {cmdStatus.warnings.length > 0 && !cmdStatus.blocked && (
+                <div className="a-in" style={{
+                  padding:'9px 12px', borderRadius:'var(--r-md)',
+                  background:'var(--amber-dim)', borderLeft:'3px solid var(--amber)',
+                  fontSize:12.5, color:'var(--amber)',
+                  display:'flex', flexDirection:'column', gap:3
+                }}>
+                  {cmdStatus.warnings.map((w, i) => <div key={i}>⚠️ {w}</div>)}
+                </div>
+              )}
+            </>
           )}
 
           {/* HTTP */}
@@ -266,11 +287,13 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             <>
               <Field label="URL">
                 <input className="inp" value={form.http_url}
-                  onChange={e => set('http_url', e.target.value)} placeholder="https://api.example.com/ping" />
+                  onChange={e => set('http_url', e.target.value)}
+                  placeholder="https://api.example.com/ping" />
               </Field>
               <div style={{ display:'grid', gridTemplateColumns:'120px 1fr', gap:10 }}>
                 <Field label="Method">
-                  <select className="inp" value={form.http_method} onChange={e => set('http_method', e.target.value)}>
+                  <select className="inp" value={form.http_method}
+                    onChange={e => set('http_method', e.target.value)}>
                     {METHODS.map(m => <option key={m}>{m}</option>)}
                   </select>
                 </Field>
@@ -312,7 +335,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               </Field>
               <Field label="SSH Key Path">
                 <input className="inp mono" value={form.ssh_key_path}
-                  onChange={e => set('ssh_key_path', e.target.value)} placeholder="/home/jeet/.ssh/id_rsa" />
+                  onChange={e => set('ssh_key_path', e.target.value)}
+                  placeholder="/home/jeet/.ssh/id_rsa" />
               </Field>
               <Field label="Password (if no key)">
                 <input className="inp" type="password" value={form.ssh_password}
@@ -320,7 +344,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               </Field>
             </>
           )}
-          
+
           {/* Docker */}
           {tab === 'docker' && (
             <>
@@ -344,8 +368,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               </div>
             </>
           )}
-          
-          {/* Port monitor */}
+
+          {/* Port */}
           {tab === 'port' && (
             <>
               <Field label="Host / IP">
@@ -355,15 +379,14 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               </Field>
               <Field label="Port">
                 <input className="inp mono" type="number" value={form.ssh_port}
-                  onChange={e => set('ssh_port', +e.target.value)}
-                  placeholder="80" />
+                  onChange={e => set('ssh_port', +e.target.value)} placeholder="80" />
               </Field>
               <div style={{
                 padding:'10px 12px', borderRadius:'var(--r-md)',
                 background:'rgba(61,214,140,.07)', border:'1px solid rgba(61,214,140,.2)',
                 fontSize:12, color:'var(--t2)'
               }}>
-                Checks if the TCP port is open. Succeeds if port responds, fails if closed or unreachable.
+                Checks if TCP port is open. Succeeds if port responds, fails if closed.
               </div>
             </>
           )}
@@ -380,14 +403,13 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             <div style={{ display:'flex', gap:6, marginBottom: ai.hint ? 8 : 0 }}>
               <input className="inp" value={ai.text}
                 onChange={e => setAi(a => ({ ...a, text:e.target.value }))}
-                onKeyDown={e => e.key === 'Enter' && runAI()}
-                placeholder='"every day at midnight"'
-                style={{ flex:1 }}
-              />
+                onKeyDown={e => e.key==='Enter' && runAI()}
+                placeholder='"every day at midnight"' style={{ flex:1 }} />
               <button className="btn btn-p" onClick={runAI} disabled={ai.loading}
                 style={{ padding:'7px 12px', minWidth:72 }}>
                 {ai.loading
-                  ? <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5"
+                  ? <svg width={12} height={12} viewBox="0 0 24 24" fill="none"
+                      stroke="#fff" strokeWidth="2.5"
                       style={{ animation:'spin .7s linear infinite' }}>
                       <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
                     </svg>
@@ -408,12 +430,9 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             <input className="inp mono" value={form.cron_expr}
               onChange={e => set('cron_expr', e.target.value)} placeholder="0 9 * * 1-5" />
           </Field>
-          
+
           <Field label="Tags">
-            <TagsInput
-              value={form.tags || '[]'}
-              onChange={v => set('tags', v)}
-            />
+            <TagsInput value={form.tags || '[]'} onChange={v => set('tags', v)} />
           </Field>
 
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
@@ -433,7 +452,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
           </Field>
 
           <Field label="Depends On">
-            <select className="inp" value={form.depends_on || ''} onChange={e => set('depends_on', e.target.value)}>
+            <select className="inp" value={form.depends_on || ''}
+              onChange={e => set('depends_on', e.target.value)}>
               <option value="">None</option>
               {jobs.filter(j => j.id !== job?.id).map(j => (
                 <option key={j.id} value={j.id}>{j.name}</option>
@@ -441,12 +461,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             </select>
           </Field>
 
-          {/* Environment Variables */}
           <Field label="Environment Variables">
-            <EnvVarsEditor
-              value={form.env_vars || '{}'}
-              onChange={v => set('env_vars', v)}
-            />
+            <EnvVarsEditor value={form.env_vars || '{}'} onChange={v => set('env_vars', v)} />
           </Field>
 
           {/* Notifications */}

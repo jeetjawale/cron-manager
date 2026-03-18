@@ -2,9 +2,48 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from models.database import get_connection
 from config import Config
-import hashlib, os
+import hashlib, os, time
+from collections import defaultdict
+import threading
 
 auth_bp = Blueprint('auth', __name__)
+
+# ── Rate limiter (in-memory) ──────────────────────────
+_login_attempts = defaultdict(list)  # ip -> [timestamps]
+_lock = threading.Lock()
+
+MAX_ATTEMPTS = 5       # max failed attempts
+WINDOW_SECS  = 300     # per 5 minutes
+LOCKOUT_SECS = 900     # locked out for 15 minutes
+
+def _get_ip():
+    return request.headers.get('X-Forwarded-For', request.remote_addr or 'unknown').split(',')[0].strip()
+
+def _check_rate_limit(ip):
+    """Returns (allowed, retry_after_seconds)"""
+    now = time.time()
+    with _lock:
+        attempts = _login_attempts[ip]
+        # Remove old attempts outside window
+        attempts = [t for t in attempts if now - t < LOCKOUT_SECS]
+        _login_attempts[ip] = attempts
+
+        recent = [t for t in attempts if now - t < WINDOW_SECS]
+        if len(recent) >= MAX_ATTEMPTS:
+            oldest_recent = min(recent)
+            retry_after   = int(LOCKOUT_SECS - (now - oldest_recent))
+            return False, retry_after
+
+        return True, 0
+
+def _record_attempt(ip):
+    now = time.time()
+    with _lock:
+        _login_attempts[ip].append(now)
+
+def _clear_attempts(ip):
+    with _lock:
+        _login_attempts[ip] = []
 
 # ── Permissions per role ──────────────────────────────
 ROLE_PERMISSIONS = {
@@ -51,6 +90,14 @@ def get_current_user():
 
 @auth_bp.route('/register', methods=['POST'])
 def register():
+    ip  = _get_ip()
+    now = time.time()
+    with _lock:
+        reg_attempts = [t for t in _login_attempts.get(f'reg_{ip}', []) if now - t < 600]
+        if len(reg_attempts) >= 3:
+            return jsonify({'error': 'Too many registrations. Try again in 10 minutes.'}), 429
+        _login_attempts[f'reg_{ip}'] = reg_attempts + [now]
+
     d          = request.json
     username   = d.get('username', '').strip()
     password   = d.get('password', '').strip()
@@ -101,6 +148,18 @@ def register():
 
 @auth_bp.route('/login', methods=['POST'])
 def login():
+    ip = _get_ip()
+
+    # Check rate limit
+    allowed, retry_after = _check_rate_limit(ip)
+    if not allowed:
+        mins = retry_after // 60
+        secs = retry_after % 60
+        return jsonify({
+            'error': f'Too many failed attempts. Try again in {mins}m {secs}s.',
+            'retry_after': retry_after
+        }), 429
+
     d        = request.json
     username = d.get('username', '').strip()
     password = d.get('password', '').strip()
@@ -115,8 +174,11 @@ def login():
     conn.close()
 
     if not user or not verify_password(user['password'], password):
+        _record_attempt(ip)   # ← record failed attempt
+        # Don't reveal whether username exists
         return jsonify({'error': 'Invalid credentials'}), 401
 
+    _clear_attempts(ip)        # ← reset on success
     token = create_access_token(identity=username)
     return jsonify({
         'token':       token,
@@ -202,3 +264,4 @@ def delete_user(uid):
 def get_permissions():
     """Public endpoint — returns role permission map"""
     return jsonify(ROLE_PERMISSIONS)
+    
