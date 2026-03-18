@@ -70,4 +70,6 @@ export const createPipeline  = (d)      => api.post('/pipelines/', d)
 export const updatePipeline  = (id, d)  => api.put(`/pipelines/${id}`, d)
 export const deletePipeline  = (id)     => api.delete(`/pipelines/${id}`)
 export const runPipeline     = (id)     => api.post(`/pipelines/${id}/run`)
-export const getPipelineRuns = (id)     => api.get(`/pipelines/${id}/runs`)
+export const getPipelineRuns = (id) => api.get(`/pipelines/${id}/runs`)
+
+export const updateUserRole = (id, role) => api.put(`/auth/users/${id}/role`, { role })

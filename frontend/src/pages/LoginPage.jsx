@@ -3,11 +3,12 @@ import { useAuth } from '../context/AuthContext'
 import axios from 'axios'
 
 export default function LoginPage() {
-  const { login }   = useAuth()
-  const [tab, setTab]   = useState('login')
-  const [form, setForm] = useState({ username:'', password:'' })
-  const [error, setError] = useState('')
+  const { login }     = useAuth()
+  const [tab, setTab] = useState('login')
+  const [form, setForm] = useState({ username:'', password:'', admin_code:'' })
+  const [error, setError]     = useState('')
   const [loading, setLoading] = useState(false)
+  const [showCode, setShowCode] = useState(false)
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
@@ -18,12 +19,21 @@ export default function LoginPage() {
       const url = tab === 'login'
         ? 'http://localhost:5000/api/auth/login'
         : 'http://localhost:5000/api/auth/register'
-      const r = await axios.post(url, form)
-      login(r.data.token, r.data.username, r.data.role || 'user')
+      const payload = tab === 'login'
+        ? { username: form.username, password: form.password }
+        : { username: form.username, password: form.password, admin_code: form.admin_code }
+      const r = await axios.post(url, payload)
+      login(r.data.token, r.data.username, r.data.role || 'user', r.data.permissions || [])
     } catch (e) {
       setError(e.response?.data?.error || 'Something went wrong')
     }
     setLoading(false)
+  }
+
+  const ROLE_INFO = {
+    admin:   { color:'var(--accent)',  label:'Admin',   desc:'Full access + user management' },
+    manager: { color:'var(--amber)',   label:'Manager', desc:'All jobs + analytics, no user mgmt' },
+    user:    { color:'var(--green)',   label:'User',    desc:'Own jobs only' },
   }
 
   return (
@@ -32,17 +42,17 @@ export default function LoginPage() {
       justifyContent:'center', background:'var(--bg)', padding:16
     }}>
       <div style={{
-        width:'100%', maxWidth:360,
+        width:'100%', maxWidth:380,
         background:'var(--surface)', border:'1px solid var(--border-hi)',
         borderRadius:'var(--r-xl)', overflow:'hidden',
         boxShadow:'0 24px 60px rgba(0,0,0,.5)'
       }}>
+
         {/* Logo */}
         <div style={{ padding:'28px 24px 20px', borderBottom:'1px solid var(--border)' }}>
           <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:6 }}>
             <div style={{
-              width:32, height:32, borderRadius:9,
-              background:'var(--accent)',
+              width:32, height:32, borderRadius:9, background:'var(--accent)',
               display:'flex', alignItems:'center', justifyContent:'center'
             }}>
               <svg width={16} height={16} viewBox="0 0 24 24" fill="none"
@@ -68,7 +78,7 @@ export default function LoginPage() {
             borderRadius:'var(--r-md)', padding:3, gap:2, marginBottom:20
           }}>
             {['login','register'].map(t => (
-              <button key={t} onClick={()=>{ setTab(t); setError('') }} style={{
+              <button key={t} onClick={() => { setTab(t); setError('') }} style={{
                 flex:1, padding:'6px 0', borderRadius:6,
                 background: tab===t ? 'var(--elevated)' : 'transparent',
                 border:`1px solid ${tab===t?'var(--border-hi)':'transparent'}`,
@@ -80,22 +90,78 @@ export default function LoginPage() {
             ))}
           </div>
 
-          {/* Fields */}
           <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
             <div>
               <label className="lbl">Username</label>
               <input className="inp" value={form.username}
-                onChange={e=>set('username',e.target.value)}
-                onKeyDown={e=>e.key==='Enter'&&submit()}
+                onChange={e => set('username', e.target.value)}
+                onKeyDown={e => e.key==='Enter' && submit()}
                 placeholder="jeet" autoFocus />
             </div>
+
             <div>
               <label className="lbl">Password</label>
               <input className="inp" type="password" value={form.password}
-                onChange={e=>set('password',e.target.value)}
-                onKeyDown={e=>e.key==='Enter'&&submit()}
+                onChange={e => set('password', e.target.value)}
+                onKeyDown={e => e.key==='Enter' && submit()}
                 placeholder="••••••••" />
             </div>
+
+            {/* Admin code — register only */}
+            {tab === 'register' && (
+              <div>
+                <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:5 }}>
+                  <label className="lbl" style={{ margin:0 }}>Admin Code</label>
+                  <span style={{ fontSize:11, color:'var(--t3)' }}>optional</span>
+                </div>
+                <div style={{ position:'relative' }}>
+                  <input
+                    className="inp"
+                    type={showCode ? 'text' : 'password'}
+                    value={form.admin_code}
+                    onChange={e => set('admin_code', e.target.value)}
+                    onKeyDown={e => e.key==='Enter' && submit()}
+                    placeholder="Enter code for admin/manager role"
+                  />
+                  <button onClick={() => setShowCode(s => !s)} style={{
+                    position:'absolute', right:10, top:'50%',
+                    transform:'translateY(-50%)',
+                    background:'none', border:'none', cursor:'pointer',
+                    color:'var(--t3)', padding:0, fontSize:12
+                  }}>
+                    {showCode ? '🙈' : '👁'}
+                  </button>
+                </div>
+                <p style={{ fontSize:11, color:'var(--t3)', marginTop:5, lineHeight:1.5 }}>
+                  Leave blank to register as a regular user
+                </p>
+              </div>
+            )}
+
+            {/* Role info for register */}
+            {tab === 'register' && (
+              <div style={{
+                background:'var(--elevated)', borderRadius:'var(--r-md)',
+                padding:'10px 12px', display:'flex', flexDirection:'column', gap:6
+              }}>
+                <p style={{ fontSize:11, fontWeight:600, color:'var(--t2)',
+                  textTransform:'uppercase', letterSpacing:'.06em', marginBottom:2 }}>
+                  Role Types
+                </p>
+                {Object.entries(ROLE_INFO).map(([role, info]) => (
+                  <div key={role} style={{ display:'flex', alignItems:'center', gap:8 }}>
+                    <div style={{
+                      width:6, height:6, borderRadius:'50%',
+                      background:info.color, flexShrink:0
+                    }}/>
+                    <span style={{ fontSize:12, fontWeight:600, color:info.color, minWidth:55 }}>
+                      {info.label}
+                    </span>
+                    <span style={{ fontSize:11.5, color:'var(--t3)' }}>{info.desc}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {error && (
               <div style={{

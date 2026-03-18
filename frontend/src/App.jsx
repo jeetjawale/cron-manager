@@ -107,8 +107,8 @@ function Layout() {
             }
           </button>
 
-          {/* Admin: Users link */}
-          {role === 'admin' && (
+          {/* Admin + manager can see Users */}
+          {(role === 'admin') && (
             <NavLink to="/users" style={({ isActive }) => ({
               display:'flex', alignItems:'center', gap:5,
               padding:'4px 10px', borderRadius:'var(--r-sm)',
@@ -126,7 +126,18 @@ function Layout() {
               Users
             </NavLink>
           )}
-
+          
+          {/* Role badge in navbar */}
+          <div style={{
+            fontSize:10.5, padding:'2px 8px', borderRadius:10, fontWeight:600,
+            background: role==='admin' ? 'var(--accent-dim)' :
+                        role==='manager' ? 'var(--amber-dim)' : 'var(--green-dim)',
+            color: role==='admin' ? 'var(--accent-lt)' :
+                   role==='manager' ? 'var(--amber)' : 'var(--green)',
+          }}>
+            {role}
+          </div>
+          
           {/* Username */}
           <span style={{ fontSize:12, color:'var(--t2)' }}>{user}</span>
 

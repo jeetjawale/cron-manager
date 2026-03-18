@@ -48,19 +48,22 @@ def get_jobs():
     tag      = request.args.get('tag', '').strip()
 
     conn = get_connection()
-    # Admin sees all jobs, regular users see only their own
-    if user and user['role'] == 'admin':
-        rows = conn.execute('SELECT * FROM jobs ORDER BY created_at DESC').fetchall()
+
+    # Admin + manager see ALL jobs
+    if user and user['role'] in ('admin', 'manager'):
+        rows = conn.execute(
+            'SELECT * FROM jobs ORDER BY created_at DESC'
+        ).fetchall()
     else:
+        # Regular user sees own + legacy jobs (user_id IS NULL)
         rows = conn.execute(
             'SELECT * FROM jobs WHERE user_id=? OR user_id IS NULL ORDER BY created_at DESC',
             (user['id'],)
         ).fetchall()
-    conn.close()
 
+    conn.close()
     jobs = [dict(r) for r in rows]
 
-    # Filter by tag if provided
     if tag:
         import json
         jobs = [j for j in jobs if tag in json.loads(j.get('tags') or '[]')]

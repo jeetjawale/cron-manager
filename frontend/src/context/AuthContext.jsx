@@ -4,18 +4,18 @@ import axios from 'axios'
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
-  const [token,   setToken]   = useState(localStorage.getItem('cm_token'))
-  const [user,    setUser]    = useState(localStorage.getItem('cm_user'))
-  const [role,    setRole]    = useState(localStorage.getItem('cm_role') || 'user')
+  const [token,       setToken]       = useState(localStorage.getItem('cm_token'))
+  const [user,        setUser]        = useState(localStorage.getItem('cm_user'))
+  const [role,        setRole]        = useState(localStorage.getItem('cm_role') || 'user')
+  const [permissions, setPermissions] = useState(
+    JSON.parse(localStorage.getItem('cm_permissions') || '[]')
+  )
   const [loading, setLoading] = useState(true)
   const [theme,   setTheme]   = useState(localStorage.getItem('cm_theme') || 'dark')
 
   useEffect(() => {
-    if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
-    } else {
-      delete axios.defaults.headers.common['Authorization']
-    }
+    if (token) axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
+    else delete axios.defaults.headers.common['Authorization']
     setLoading(false)
   }, [token])
 
@@ -24,26 +24,32 @@ export function AuthProvider({ children }) {
     localStorage.setItem('cm_theme', theme)
   }, [theme])
 
-  const login = (tok, username, userRole = 'user') => {
-    localStorage.setItem('cm_token', tok)
-    localStorage.setItem('cm_user',  username)
-    localStorage.setItem('cm_role',  userRole)
+  const login = (tok, username, userRole = 'user', perms = []) => {
+    localStorage.setItem('cm_token',       tok)
+    localStorage.setItem('cm_user',        username)
+    localStorage.setItem('cm_role',        userRole)
+    localStorage.setItem('cm_permissions', JSON.stringify(perms))
     axios.defaults.headers.common['Authorization'] = `Bearer ${tok}`
-    setToken(tok); setUser(username); setRole(userRole)
+    setToken(tok); setUser(username); setRole(userRole); setPermissions(perms)
   }
 
   const logout = () => {
     localStorage.removeItem('cm_token')
     localStorage.removeItem('cm_user')
     localStorage.removeItem('cm_role')
+    localStorage.removeItem('cm_permissions')
     delete axios.defaults.headers.common['Authorization']
-    setToken(null); setUser(null); setRole('user')
+    setToken(null); setUser(null); setRole('user'); setPermissions([])
   }
 
+  const can         = (permission) => permissions.includes(permission)
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark')
 
   return (
-    <AuthContext.Provider value={{ token, user, role, login, logout, loading, theme, toggleTheme }}>
+    <AuthContext.Provider value={{
+      token, user, role, permissions, can,
+      login, logout, loading, theme, toggleTheme
+    }}>
       {children}
     </AuthContext.Provider>
   )
