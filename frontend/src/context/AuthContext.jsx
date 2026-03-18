@@ -10,6 +10,9 @@ export function AuthProvider({ children }) {
   const [permissions, setPermissions] = useState(
     JSON.parse(localStorage.getItem('cm_permissions') || '[]')
   )
+  const [onboarded, setOnboarded] = useState(
+    localStorage.getItem('cm_onboarded') === '1'
+  )
   const [loading, setLoading] = useState(true)
   const [theme,   setTheme]   = useState(localStorage.getItem('cm_theme') || 'dark')
 
@@ -24,13 +27,18 @@ export function AuthProvider({ children }) {
     localStorage.setItem('cm_theme', theme)
   }, [theme])
 
-  const login = (tok, username, userRole = 'user', perms = []) => {
+  const login = (tok, username, userRole = 'user', perms = [], isOnboarded = false) => {
     localStorage.setItem('cm_token',       tok)
     localStorage.setItem('cm_user',        username)
     localStorage.setItem('cm_role',        userRole)
     localStorage.setItem('cm_permissions', JSON.stringify(perms))
+    localStorage.setItem('cm_onboarded',   isOnboarded ? '1' : '0')
     axios.defaults.headers.common['Authorization'] = `Bearer ${tok}`
-    setToken(tok); setUser(username); setRole(userRole); setPermissions(perms)
+    setToken(tok)
+    setUser(username)
+    setRole(userRole)
+    setPermissions(perms)
+    setOnboarded(isOnboarded)
   }
 
   const logout = () => {
@@ -38,8 +46,15 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('cm_user')
     localStorage.removeItem('cm_role')
     localStorage.removeItem('cm_permissions')
+    localStorage.removeItem('cm_onboarded')
     delete axios.defaults.headers.common['Authorization']
-    setToken(null); setUser(null); setRole('user'); setPermissions([])
+    setToken(null); setUser(null); setRole('user')
+    setPermissions([]); setOnboarded(false)
+  }
+
+  const markOnboarded = () => {
+    localStorage.setItem('cm_onboarded', '1')
+    setOnboarded(true)
   }
 
   const can         = (permission) => permissions.includes(permission)
@@ -48,6 +63,7 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider value={{
       token, user, role, permissions, can,
+      onboarded, markOnboarded,
       login, logout, loading, theme, toggleTheme
     }}>
       {children}

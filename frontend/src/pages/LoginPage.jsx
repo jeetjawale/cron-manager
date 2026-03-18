@@ -23,7 +23,7 @@ export default function LoginPage() {
         ? { username: form.username, password: form.password }
         : { username: form.username, password: form.password, admin_code: form.admin_code }
       const r = await axios.post(url, payload)
-      login(r.data.token, r.data.username, r.data.role || 'user', r.data.permissions || [])
+      login(r.data.token, r.data.username, r.data.role || 'user', r.data.permissions || [], r.data.onboarded || false)
     } catch (e) {
       setError(e.response?.data?.error || 'Something went wrong')
     }

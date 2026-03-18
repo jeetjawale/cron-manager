@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from models.database import get_connection
 from config import Config
+from services.sample_jobs import seed_sample_jobs
 import hashlib, os, time
 from collections import defaultdict
 import threading
@@ -111,22 +112,15 @@ def register():
         return jsonify({'error': 'Username must be at least 3 characters'}), 400
 
     conn = get_connection()
-
-    # Check username taken
-    existing = conn.execute(
-        'SELECT id FROM users WHERE username=?', (username,)
-    ).fetchone()
+    existing = conn.execute('SELECT id FROM users WHERE username=?', (username,)).fetchone()
     if existing:
         conn.close()
         return jsonify({'error': 'Username already taken'}), 409
 
-    # Determine role
     user_count = conn.execute('SELECT COUNT(*) FROM users').fetchone()[0]
-
     if admin_code and Config.ADMIN_CODE and admin_code == Config.ADMIN_CODE:
         role = 'admin'
     elif user_count == 0:
-        # Very first user ever = admin regardless
         role = 'admin'
     else:
         role = 'user'
@@ -136,14 +130,21 @@ def register():
         (username, hash_password(password), role)
     )
     conn.commit()
+
+    # Seed sample jobs for first admin
+    new_user = conn.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
     conn.close()
+
+    if role == 'admin':
+        seed_sample_jobs(new_user['id'])
 
     token = create_access_token(identity=username)
     return jsonify({
         'token':       token,
         'username':    username,
         'role':        role,
-        'permissions': ROLE_PERMISSIONS.get(role, [])
+        'permissions': ROLE_PERMISSIONS.get(role, []),
+        'onboarded':   False
     }), 201
 
 @auth_bp.route('/login', methods=['POST'])
@@ -184,7 +185,8 @@ def login():
         'token':       token,
         'username':    username,
         'role':        user['role'],
-        'permissions': ROLE_PERMISSIONS.get(user['role'], [])
+        'permissions': ROLE_PERMISSIONS.get(user['role'], []),
+        'onboarded':   bool(user['onboarded'])
     })
 
 @auth_bp.route('/me', methods=['GET'])
@@ -196,7 +198,8 @@ def me():
     return jsonify({
         'username':    user['username'],
         'role':        user['role'],
-        'permissions': ROLE_PERMISSIONS.get(user['role'], [])
+        'permissions': ROLE_PERMISSIONS.get(user['role'], []),
+        'onboarded':   bool(user['onboarded'])
     })
 
 @auth_bp.route('/users', methods=['GET'])
@@ -265,3 +268,27 @@ def get_permissions():
     """Public endpoint — returns role permission map"""
     return jsonify(ROLE_PERMISSIONS)
     
+@auth_bp.route('/onboarding/complete', methods=['POST'])
+@jwt_required()
+def complete_onboarding():
+    user = get_current_user()
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    conn = get_connection()
+    conn.execute('UPDATE users SET onboarded=1 WHERE id=?', (user['id'],))
+    conn.commit()
+    conn.close()
+    return jsonify({'onboarded': True})
+
+@auth_bp.route('/onboarding/reset/<int:uid>', methods=['POST'])
+@jwt_required()
+def reset_onboarding(uid):
+    """Admin only — reset onboarding for a user"""
+    user = get_current_user()
+    if not user or not has_permission(user['role'], 'manage_users'):
+        return jsonify({'error': 'Permission denied'}), 403
+    conn = get_connection()
+    conn.execute('UPDATE users SET onboarded=0 WHERE id=?', (uid,))
+    conn.commit()
+    conn.close()
+    return jsonify({'onboarded': False})

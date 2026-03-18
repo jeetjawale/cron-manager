@@ -9,6 +9,7 @@ import BackupPage     from './pages/BackupPage'
 import LoginPage      from './pages/LoginPage'
 import PipelinesPage  from './pages/PipelinesPage'
 import UsersPage      from './pages/UsersPage'
+import OnboardingPage from './pages/OnboardingPage'
 
 const NAV = [
   { to:'/',           label:'Dashboard', d:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z' },
@@ -171,7 +172,7 @@ function Layout() {
 }
 
 export default function App() {
-  const { token, loading } = useAuth()
+  const { token, loading, role, onboarded } = useAuth()
 
   if (loading) return null
 
@@ -184,10 +185,21 @@ export default function App() {
     )
   }
 
+  // Show onboarding if not completed yet (stored in DB, cached in localStorage)
+  if (!onboarded) {
+    return (
+      <Routes>
+        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route path="*"           element={<Navigate to="/onboarding" replace />} />
+      </Routes>
+    )
+  }
+
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="*"      element={<Layout />} />
+      <Route path="/login"      element={<Navigate to="/" replace />} />
+      <Route path="/onboarding" element={<Navigate to="/" replace />} />
+      <Route path="*"           element={<Layout />} />
     </Routes>
   )
 }

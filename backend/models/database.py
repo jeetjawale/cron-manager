@@ -110,6 +110,7 @@ def init_db():
         "ALTER TABLE jobs ADD COLUMN last_status TEXT DEFAULT 'unknown'",
         "ALTER TABLE executions ADD COLUMN triggered_by TEXT DEFAULT 'scheduler'",
         "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'",
+        "ALTER TABLE users ADD COLUMN onboarded INTEGER DEFAULT 0",
     ]
     for m in migrations:
         try: c.execute(m)

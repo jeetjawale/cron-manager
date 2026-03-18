@@ -15,7 +15,7 @@ export default function JobsPage() {
   const [bulking, setBulking] = useState(false)
   const [activeTag, setActiveTag] = useState('')
   const [allTags, setAllTags]     = useState([])
-
+  
   // Update load to use tag filter
   const load = async () => {
     try {

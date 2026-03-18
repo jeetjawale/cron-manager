@@ -74,3 +74,6 @@ export const getPipelineRuns = (id) => api.get(`/pipelines/${id}/runs`)
 
 export const updateUserRole = (id, role) => api.put(`/auth/users/${id}/role`, { role })
 export const checkCommand = (command) => api.post('/jobs/check-command', { command })
+
+export const completeOnboarding = ()    => api.post('/auth/onboarding/complete')
+export const resetOnboarding    = (uid) => api.post(`/auth/onboarding/reset/${uid}`)
