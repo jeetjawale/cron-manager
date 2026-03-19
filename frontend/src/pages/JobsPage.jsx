@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { getJobs, deleteJob, toggleJob, runJobNow, getBadgeUrl, generateWebhook, bulkAction, getAllTags } from '../api'
+import { useAuth } from '../context/AuthContext'
+import { getJobs, deleteJob, toggleJob, runJobNow, getBadgeUrl, generateWebhook, revokeWebhook, bulkAction, getAllTags } from '../api'
 import JobModal from '../components/JobModal'
 import LiveLog  from '../components/LiveLog'
 
 export default function JobsPage() {
+  const { role, user } = useAuth()
   const [jobs, setJobs]       = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError]     = useState('')
   const [modal, setModal]     = useState(false)
   const [editing, setEditing] = useState(null)
   const [running, setRunning] = useState({})
@@ -15,14 +18,19 @@ export default function JobsPage() {
   const [bulking, setBulking] = useState(false)
   const [activeTag, setActiveTag] = useState('')
   const [allTags, setAllTags]     = useState([])
-  
-  // Update load to use tag filter
+
   const load = async () => {
     try {
+      setError('')
       const [r, t] = await Promise.all([getJobs(activeTag), getAllTags()])
       setJobs(r.data)
       setAllTags(t.data)
-    } finally { setLoading(false) }
+    } catch (e) {
+      // BUG FIX: was silently failing — now shows the error
+      setError('Failed to load jobs: ' + (e.response?.data?.error || e.message))
+    } finally {
+      setLoading(false)
+    }
   }
   useEffect(() => { load() }, [activeTag])
 
@@ -35,7 +43,7 @@ export default function JobsPage() {
     setRunning(r => ({ ...r, [job.id]: true }))
     setLiveLog(job.id)
     try { await runJobNow(job.id) }
-    catch (e) { alert('Run failed: ' + e.message) }
+    catch (e) { alert('Run failed: ' + (e.response?.data?.error || e.message)) }
     setRunning(r => ({ ...r, [job.id]: false }))
     load()
   }
@@ -46,17 +54,28 @@ export default function JobsPage() {
     setCopied(id); setTimeout(() => setCopied(null), 2000)
   }
 
+  // BUG FIX: hardcoded localhost:5000 — now uses relative URL via Vite proxy
+  const getWebhookUrl = (secret) => {
+    const base = import.meta.env.VITE_API_URL || ''
+    return `${base}/api/webhooks/trigger/${secret}`
+  }
+
   const genWebhook = async (job) => {
     try {
       const r   = await generateWebhook(job.id)
-      const url = `http://localhost:5000/api/webhooks/trigger/${r.data.webhook_secret}`
+      const url = getWebhookUrl(r.data.webhook_secret)
       navigator.clipboard.writeText(url)
-      alert(`Webhook URL copied!\n\n${url}\n\nTrigger with:\ncurl -X POST ${url}`)
+      alert(`Webhook URL copied!\n\n${url}\n\nTrigger with:\ncurl -X POST "${url}"`)
       load()
-    } catch (e) { alert('Failed: ' + e.message) }
+    } catch (e) { alert('Failed: ' + (e.response?.data?.error || e.message)) }
   }
 
-  // Bulk
+  const revokeWH = async (job) => {
+    if (!confirm(`Revoke webhook for "${job.name}"?`)) return
+    try { await revokeWebhook(job.id); load() }
+    catch (e) { alert('Failed: ' + e.message) }
+  }
+
   const toggleSelect = (id) => setSelected(s => {
     const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n
   })
@@ -71,7 +90,7 @@ export default function JobsPage() {
       await bulkAction(action, [...selected])
       setSelected(new Set())
       load()
-    } catch (e) { alert('Bulk action failed: ' + e.message) }
+    } catch (e) { alert('Bulk action failed: ' + (e.response?.data?.error || e.message)) }
     setBulking(false)
   }
 
@@ -95,7 +114,6 @@ export default function JobsPage() {
 
   return (
     <div>
-      {/* Header */}
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:22 }}>
         <div>
           <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Jobs</h1>
@@ -111,7 +129,15 @@ export default function JobsPage() {
         </button>
       </div>
 
-      {/* Stats */}
+      {/* BUG FIX: error banner */}
+      {error && (
+        <div style={{
+          padding:'9px 12px', borderRadius:'var(--r-md)', marginBottom:14,
+          background:'var(--red-dim)', color:'var(--red)',
+          fontSize:12.5, borderLeft:'3px solid var(--red)'
+        }}>{error}</div>
+      )}
+
       {!loading && jobs.length > 0 && (
         <div className="a-up d1" style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8, marginBottom:16 }}>
           {[
@@ -127,8 +153,7 @@ export default function JobsPage() {
           ))}
         </div>
       )}
-      
-      {/* Tag filter */}
+
       {allTags.length > 0 && (
         <div style={{ display:'flex', gap:6, flexWrap:'wrap', marginBottom:12 }}>
           <button onClick={() => setActiveTag('')} style={{
@@ -149,16 +174,14 @@ export default function JobsPage() {
           ))}
         </div>
       )}
-      
-      {/* Skeletons */}
+
       {loading && (
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
           {[1,2,3].map(i => <div key={i} className="skel" style={{ height:56 }}/>)}
         </div>
       )}
 
-      {/* Empty */}
-      {!loading && !jobs.length && (
+      {!loading && !jobs.length && !error && (
         <div className="a-up d2" style={{ textAlign:'center', padding:'52px 20px',
           border:'1px dashed var(--border)', borderRadius:'var(--r-lg)' }}>
           <p style={{ fontWeight:500, marginBottom:4 }}>No jobs yet</p>
@@ -169,7 +192,6 @@ export default function JobsPage() {
         </div>
       )}
 
-      {/* Bulk toolbar */}
       {!loading && jobs.length > 0 && (
         <div style={{
           display:'flex', alignItems:'center', gap:8,
@@ -186,7 +208,6 @@ export default function JobsPage() {
           <span style={{ fontSize:12, color:'var(--t2)' }}>
             {selected.size > 0 ? `${selected.size} selected` : 'Select all'}
           </span>
-
           {selected.size > 0 && (
             <>
               <div style={{ width:1, height:14, background:'var(--border)', margin:'0 4px' }}/>
@@ -200,7 +221,6 @@ export default function JobsPage() {
                     color, fontSize:12, padding:'3px 10px', cursor:'pointer',
                     border:`1px solid ${color}35`, borderRadius:'var(--r-sm)',
                     background:'transparent', fontFamily:'inherit', fontWeight:500,
-                    transition:'all .14s'
                   }}>
                   {label}
                 </button>
@@ -208,61 +228,56 @@ export default function JobsPage() {
               <button onClick={clearAll} style={{
                 marginLeft:'auto', fontSize:11.5, color:'var(--t3)',
                 background:'none', border:'none', cursor:'pointer', fontFamily:'inherit'
-              }}>
-                Clear
-              </button>
+              }}>Clear</button>
             </>
           )}
         </div>
       )}
 
-      {/* Job list */}
       <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
         {jobs.map((job, i) => (
           <div key={job.id} className={`card a-up d${Math.min(i+1,6)}`}
             style={{
-              display:'flex', alignItems:'center', gap:11,
-              padding:'10px 13px',
+              display:'flex', alignItems:'center', gap:11, padding:'10px 13px',
               opacity: job.enabled ? 1 : 0.55,
               transition:'opacity .2s, border-color .15s',
               borderColor: selected.has(job.id) ? 'rgba(91,95,199,.4)' : undefined,
               background: selected.has(job.id) ? 'rgba(91,95,199,.05)' : undefined,
             }}>
 
-            {/* Checkbox */}
             <input type="checkbox"
               checked={selected.has(job.id)}
               onChange={() => toggleSelect(job.id)}
               onClick={e => e.stopPropagation()}
-              style={{ cursor:'pointer', width:13, height:13,
-                accentColor:'var(--accent)', flexShrink:0 }}
+              style={{ cursor:'pointer', width:13, height:13, accentColor:'var(--accent)', flexShrink:0 }}
             />
 
-            {/* Toggle */}
             <div className={`tog ${job.enabled ? 'on' : ''}`} onClick={() => toggle(job.id)} />
 
-            {/* Status dot */}
             <div style={{
               width:7, height:7, borderRadius:'50%', flexShrink:0,
               background: statusColor(job.last_status),
-              animation: job.last_status==='success' && job.enabled
-                ? 'blink 2.5s ease infinite' : 'none'
+              animation: job.last_status==='success' && job.enabled ? 'blink 2.5s ease infinite' : 'none'
             }}/>
 
-            {/* Info */}
             <div style={{ flex:1, minWidth:0 }}>
               <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:2 }}>
                 <span style={{ fontWeight:500, fontSize:13.5 }}>{job.name}</span>
-                <span className={`badge ${jobTypeBadge(job.job_type)}`}>
-                  {job.job_type}
-                </span>
-                {job.depends_on  && <span className="badge b-amber">dep</span>}
+                <span className={`badge ${jobTypeBadge(job.job_type)}`}>{job.job_type}</span>
+                {job.depends_on && <span className="badge b-amber">dep</span>}
                 {job.notify_on_fail ? <span className="badge b-gray">🔔</span> : null}
                 {job.webhook_secret && <span className="badge b-green">webhook</span>}
+                {/* Owner badge — shown to admin/manager for jobs they don't own */}
+                {role !== 'user' && job.owner_username && job.owner_username !== user && (
+                  <span style={{
+                    fontSize:10, padding:'2px 7px', borderRadius:10,
+                    background:'rgba(91,95,199,.12)', color:'var(--accent)',
+                    border:'1px solid rgba(91,95,199,.25)'
+                  }}>@{job.owner_username}</span>
+                )}
                 {(() => {
                   try {
-                    const tags = JSON.parse(job.tags || '[]')
-                    return tags.map(tag => (
+                    return JSON.parse(job.tags || '[]').map(tag => (
                       <span key={tag} onClick={() => setActiveTag(tag)} style={{
                         fontSize:10, padding:'2px 7px', borderRadius:10,
                         background:'var(--elevated)', color:'var(--t3)',
@@ -281,14 +296,9 @@ export default function JobsPage() {
               </div>
             </div>
 
-            {/* Cron */}
-            <span className="badge b-accent" style={{ flexShrink:0 }}>
-              {job.cron_expr}
-            </span>
+            <span className="badge b-accent" style={{ flexShrink:0 }}>{job.cron_expr}</span>
 
-            {/* Actions */}
             <div style={{ display:'flex', gap:2, flexShrink:0 }}>
-
               {/* Run now */}
               <button className="btn-ico" onClick={() => runNow(job)}
                 disabled={running[job.id]} title="Run now"
@@ -306,9 +316,10 @@ export default function JobsPage() {
                 }
               </button>
 
-              {/* Webhook */}
-              <button className="btn-ico" onClick={() => genWebhook(job)}
-                title="Generate webhook URL"
+              {/* Webhook — generate or revoke */}
+              <button className="btn-ico"
+                onClick={() => job.webhook_secret ? revokeWH(job) : genWebhook(job)}
+                title={job.webhook_secret ? 'Revoke webhook' : 'Generate webhook URL'}
                 style={{ color: job.webhook_secret ? 'var(--green)' : 'var(--t3)' }}>
                 <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
                   stroke="currentColor" strokeWidth="1.8">
@@ -318,14 +329,11 @@ export default function JobsPage() {
               </button>
 
               {/* Copy badge */}
-              <button className="btn-ico" onClick={() => copyBadge(job.id)}
-                title="Copy status badge"
+              <button className="btn-ico" onClick={() => copyBadge(job.id)} title="Copy status badge"
                 style={{ color: copied===job.id ? 'var(--green)' : 'var(--t3)' }}>
                 {copied === job.id
                   ? <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
-                      stroke="currentColor" strokeWidth="2">
-                      <polyline points="20,6 9,17 4,12"/>
-                    </svg>
+                      stroke="currentColor" strokeWidth="2"><polyline points="20,6 9,17 4,12"/></svg>
                   : <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
                       stroke="currentColor" strokeWidth="1.8">
                       <rect x="9" y="9" width="13" height="13" rx="2"/>

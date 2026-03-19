@@ -6,6 +6,25 @@ import time
 from datetime import datetime
 from models.database import get_connection
 from services.sanitizer import sanitize_command, get_warnings
+from cryptography.fernet import Fernet
+import base64, hashlib as _hl
+
+def _get_fernet():
+    from config import Config
+    key = Config.FIELD_ENCRYPT_KEY
+    if not key:
+        return None
+    derived = base64.urlsafe_b64encode(_hl.sha256(key.encode()).digest())
+    return Fernet(derived)
+
+def decrypt_field(value):
+    f = _get_fernet()
+    if not f or not value:
+        return value
+    try:
+        return f.decrypt(value.encode()).decode()
+    except:
+        return value
 
 socketio = None
 
@@ -18,19 +37,18 @@ def emit_log(job_id, data):
         socketio.emit('job_log', {'job_id': job_id, **data})
 
 def run_job(job, triggered_by='scheduler'):
-    if isinstance(job, dict):
-        job_data = job
-    else:
-        job_data = dict(job)
-
+    job_data = job if isinstance(job, dict) else dict(job)
     job_type = job_data.get('job_type', 'shell')
-
     emit_log(job_data['id'], {'type': 'start', 'triggered_by': triggered_by})
 
     if job_type == 'http':
         return _run_http(job_data, triggered_by)
     elif job_type == 'ssh':
         return _run_ssh(job_data, triggered_by)
+    elif job_type == 'docker':
+        return _run_docker(job_data, triggered_by)
+    elif job_type == 'port':
+        return _run_port(job_data, triggered_by)
     else:
         return _run_shell(job_data, triggered_by)
 
@@ -40,42 +58,35 @@ def _run_shell(job, triggered_by):
     command    = job.get('command', '')
     started_at = datetime.now().isoformat()
 
-    # ── Sanitize command ──
     is_safe, reason = sanitize_command(command)
     if not is_safe:
         result = {
-            'job_id':       job_id,
-            'started_at':   started_at,
-            'ended_at':     datetime.now().isoformat(),
-            'exit_code':    -2,
-            'stdout':       '',
-            'stderr':       f'BLOCKED: {reason}',
-            'cpu_used':     0,
-            'mem_used':     0,
-            'triggered_by': triggered_by,
+            'job_id': job_id, 'started_at': started_at,
+            'ended_at': datetime.now().isoformat(),
+            'exit_code': -2, 'stdout': '', 'stderr': f'BLOCKED: {reason}',
+            'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
         }
         emit_log(job_id, {'type': 'stderr', 'data': f'⛔ Command blocked: {reason}'})
         emit_log(job_id, {'type': 'done',   'exit_code': -2})
         _save_and_notify(job, result)
         return result
 
-    # Log warnings (non-blocking)
-    warnings = get_warnings(command)
-    for w in warnings:
+    for w in get_warnings(command):
         emit_log(job_id, {'type': 'stdout', 'data': f'⚠️  Warning: {w}\n'})
 
     cpu_s, mem_s = [], []
     all_stdout   = []
 
-    # Build env with job vars
-    import os as _os
-    import json as _json
+    import os as _os, json as _json
     env = _os.environ.copy()
     try:
         extra = _json.loads(job.get('env_vars') or '{}')
         env.update({str(k): str(v) for k, v in extra.items()})
     except Exception:
         pass
+
+    timeout   = int(job.get('timeout_seconds') or 0) or None
+    exit_code = -1   # BUG FIX: initialize so it's always defined
 
     try:
         proc = subprocess.Popen(
@@ -96,13 +107,25 @@ def _run_shell(job, triggered_by):
         except psutil.NoSuchProcess:
             pass
 
-        stdout, stderr = proc.communicate()
+        timed_out = False
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+            timed_out = True
+            # BUG FIX: exit_code was set to -9 then unconditionally overwritten by proc.returncode
+            exit_code = -9
+            emit_log(job_id, {'type': 'stderr', 'data': f'⏱ Killed: exceeded {timeout}s timeout\n'})
+
         remaining = stdout.decode(errors='replace')
         if remaining:
             all_stdout.append(remaining)
             emit_log(job_id, {'type': 'stdout', 'data': remaining})
 
-        exit_code = proc.returncode
+        # BUG FIX: only use returncode if we did NOT time out
+        if not timed_out:
+            exit_code = proc.returncode
 
     except Exception as e:
         remaining, stderr, exit_code = '', str(e).encode(), -1
@@ -144,10 +167,10 @@ def _run_http(job, triggered_by):
     try:
         t0   = time.time()
         resp = req_lib.request(method, url, headers=headers, data=body or None, timeout=30)
-        elapsed = round(time.time() - t0, 3)
+        elapsed   = round(time.time() - t0, 3)
         exit_code = 0 if resp.status_code < 400 else 1
-        stdout = f"HTTP {resp.status_code} {resp.reason}\nTime: {elapsed}s\n\n{resp.text[:4000]}"
-        stderr = '' if exit_code == 0 else f"HTTP {resp.status_code}"
+        stdout    = f"HTTP {resp.status_code} {resp.reason}\nTime: {elapsed}s\n\n{resp.text[:4000]}"
+        stderr    = '' if exit_code == 0 else f"HTTP {resp.status_code}"
     except Exception as e:
         exit_code, stdout, stderr = 1, '', str(e)
 
@@ -184,14 +207,15 @@ def _run_ssh(job, triggered_by):
         }
 
         key_path = job.get('ssh_key_path', '')
-        password = job.get('ssh_password', '')
+        password = decrypt_field(job.get('ssh_password', ''))
 
         if key_path:
             connect_args['key_filename'] = key_path
         elif password:
             connect_args['password'] = password
 
-        emit_log(job_id, {'type': 'stdout', 'data': f"→ SSH {connect_args['username']}@{connect_args['hostname']}:{connect_args['port']}\n"})
+        emit_log(job_id, {'type': 'stdout',
+                          'data': f"→ SSH {connect_args['username']}@{connect_args['hostname']}:{connect_args['port']}\n"})
 
         client.connect(**connect_args)
         stdin, stdout, stderr_stream = client.exec_command(job.get('command', ''))
@@ -211,10 +235,8 @@ def _run_ssh(job, triggered_by):
             'job_id': job_id, 'started_at': started_at,
             'ended_at': datetime.now().isoformat(),
             'exit_code': exit_code,
-            'stdout': ''.join(stdout_buf),
-            'stderr': stderr_buf,
-            'cpu_used': 0, 'mem_used': 0,
-            'triggered_by': triggered_by,
+            'stdout': ''.join(stdout_buf), 'stderr': stderr_buf,
+            'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
         }
 
     except Exception as e:
@@ -224,31 +246,27 @@ def _run_ssh(job, triggered_by):
             'job_id': job_id, 'started_at': started_at,
             'ended_at': datetime.now().isoformat(),
             'exit_code': -1, 'stdout': '', 'stderr': msg,
-            'cpu_used': 0, 'mem_used': 0,
-            'triggered_by': triggered_by,
+            'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
         }
 
     emit_log(job_id, {'type': 'done', 'exit_code': result['exit_code']})
     _save_and_notify(job, result)
     return result
 
+
 def _run_docker(job, triggered_by):
     job_id     = job['id']
-    container  = job.get('ssh_host', '')   # reuse ssh_host field for container name
+    container  = job.get('docker_container') or job.get('ssh_host', '')
     command    = job.get('command', '')
     started_at = datetime.now().isoformat()
+    full_cmd   = f"docker exec {container} {command}"
 
-    full_cmd = f"docker exec {container} {command}"
     emit_log(job_id, {'type': 'stdout', 'data': f"→ {full_cmd}\n"})
 
     try:
-        proc = subprocess.Popen(
-            full_cmd, shell=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        stdout, stderr = proc.communicate(
-            timeout=int(job.get('timeout_seconds') or 60) or 60
-        )
+        proc = subprocess.Popen(full_cmd, shell=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        stdout, stderr = proc.communicate(timeout=int(job.get('timeout_seconds') or 60) or 60)
         exit_code  = proc.returncode
         stdout_str = stdout.decode(errors='replace')
         stderr_str = stderr.decode(errors='replace')
@@ -265,10 +283,8 @@ def _run_docker(job, triggered_by):
     result = {
         'job_id': job_id, 'started_at': started_at,
         'ended_at': datetime.now().isoformat(),
-        'exit_code': exit_code,
-        'stdout': stdout_str, 'stderr': stderr_str,
-        'cpu_used': 0, 'mem_used': 0,
-        'triggered_by': triggered_by,
+        'exit_code': exit_code, 'stdout': stdout_str, 'stderr': stderr_str,
+        'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
     }
     emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
     _save_and_notify(job, result)
@@ -286,7 +302,7 @@ def _run_port(job, triggered_by):
     emit_log(job_id, {'type': 'stdout', 'data': f"→ Checking {host}:{port}\n"})
 
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock        = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         result_code = sock.connect_ex((host, port))
         sock.close()
@@ -302,20 +318,19 @@ def _run_port(job, triggered_by):
     except Exception as e:
         exit_code, stdout_str, stderr_str = 1, '', str(e)
 
-    emit_log(job_id, {'type': 'stdout' if exit_code==0 else 'stderr',
+    emit_log(job_id, {'type': 'stdout' if exit_code == 0 else 'stderr',
                       'data': stdout_str or stderr_str})
 
     result = {
         'job_id': job_id, 'started_at': started_at,
         'ended_at': datetime.now().isoformat(),
-        'exit_code': exit_code,
-        'stdout': stdout_str, 'stderr': stderr_str,
-        'cpu_used': 0, 'mem_used': 0,
-        'triggered_by': triggered_by,
+        'exit_code': exit_code, 'stdout': stdout_str, 'stderr': stderr_str,
+        'cpu_used': 0, 'mem_used': 0, 'triggered_by': triggered_by,
     }
     emit_log(job_id, {'type': 'done', 'exit_code': exit_code})
     _save_and_notify(job, result)
     return result
+
 
 def _save_and_notify(job, result):
     conn = get_connection()
@@ -339,23 +354,3 @@ def _save_and_notify(job, result):
             notify(f"✅ Job Recovered: *{job['name']}* is working again")
     except Exception as e:
         print(f"Notify error: {e}")
-        
-def run_job(job, triggered_by='scheduler'):
-    if isinstance(job, dict):
-        job_data = job
-    else:
-        job_data = dict(job)
-
-    job_type = job_data.get('job_type', 'shell')
-    emit_log(job_data['id'], {'type': 'start', 'triggered_by': triggered_by})
-
-    if job_type == 'http':
-        return _run_http(job_data, triggered_by)
-    elif job_type == 'ssh':
-        return _run_ssh(job_data, triggered_by)
-    elif job_type == 'docker':
-        return _run_docker(job_data, triggered_by)
-    elif job_type == 'port':
-        return _run_port(job_data, triggered_by)
-    else:
-        return _run_shell(job_data, triggered_by)        

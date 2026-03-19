@@ -19,3 +19,4 @@ class Config:
     SMTP_USER            = os.getenv("SMTP_USER", "")
     SMTP_PASS            = os.getenv("SMTP_PASS", "")
     SMTP_TO              = os.getenv("SMTP_TO", "")
+    FIELD_ENCRYPT_KEY = os.getenv("FIELD_ENCRYPT_KEY", "")

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
+// BUG FIX: hardcoded 'http://localhost:5000' — broken in Docker/production
+const WS_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+
 let socket = null
 
 export function getSocket() {
   if (!socket) {
-    socket = io('http://localhost:5000', { transports: ['websocket'] })
+    socket = io(WS_URL, { transports: ['websocket'] })
   }
   return socket
 }
@@ -69,7 +72,6 @@ export default function LiveLog({ jobId, onClose }) {
           boxShadow:'0 24px 60px rgba(0,0,0,.7)',
         }}>
 
-        {/* Header */}
         <div style={{
           display:'flex', alignItems:'center', justifyContent:'space-between',
           padding:'12px 16px', borderBottom:'1px solid var(--border)',
@@ -95,7 +97,6 @@ export default function LiveLog({ jobId, onClose }) {
           )}
         </div>
 
-        {/* Log output */}
         <div style={{
           height:380, overflowY:'auto', padding:'12px 16px',
           fontFamily:"'JetBrains Mono',monospace", fontSize:12,

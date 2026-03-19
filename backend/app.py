@@ -15,6 +15,8 @@ from routes.backup    import backup_bp
 from routes.webhooks  import webhooks_bp
 from routes.analytics import analytics_bp
 from routes.pipelines import pipelines_bp
+from models.database import get_connection as _get_conn
+import time as _time
 
 app = Flask(__name__)
 app.config['JWT_SECRET_KEY']           = Config.JWT_SECRET_KEY
@@ -22,7 +24,7 @@ app.config['JWT_ACCESS_TOKEN_EXPIRES'] = Config.JWT_ACCESS_TOKEN_EXPIRES
 
 CORS(app, origins=[Config.FRONTEND_URL], supports_credentials=True)
 
-jwt      = JWTManager(app)
+jwt = JWTManager(app)
 socketio = SocketIO(app, cors_allowed_origins=Config.FRONTEND_URL,
                     async_mode='threading', logger=False, engineio_logger=False)
 set_socketio(socketio)
@@ -36,6 +38,20 @@ app.register_blueprint(backup_bp,     url_prefix='/api/backup')
 app.register_blueprint(webhooks_bp,   url_prefix='/api/webhooks')
 app.register_blueprint(analytics_bp,  url_prefix='/api/analytics')
 app.register_blueprint(pipelines_bp,  url_prefix='/api/pipelines')
+
+@jwt.token_in_blocklist_loader
+def check_if_token_revoked(jwt_header, jwt_payload):
+    jti = jwt_payload['jti']
+    conn = _get_conn()
+    row = conn.execute('SELECT jti FROM token_blocklist WHERE jti=?', (jti,)).fetchone()
+    conn.close()
+    return row is not None
+    
+def _prune_blocklist():
+    conn = _get_conn()
+    conn.execute('DELETE FROM token_blocklist WHERE expires_at < ?', (int(_time.time()),))
+    conn.commit()
+    conn.close()    
 
 @app.route('/api/health')
 def health():

@@ -16,10 +16,7 @@ const StatCard = ({ label, value, sub, color = 'var(--t1)' }) => (
   </div>
 )
 
-const chartStyle = {
-  fontSize: 11,
-  fontFamily: "'JetBrains Mono', monospace",
-}
+const chartStyle = { fontSize:11, fontFamily:"'JetBrains Mono',monospace" }
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active || !payload?.length) return null
@@ -39,32 +36,40 @@ const CustomTooltip = ({ active, payload, label }) => {
 }
 
 export default function DashboardPage() {
-  const [summary,   setSummary]   = useState(null)
-  const [perHour,   setPerHour]   = useState([])
-  const [perDay,    setPerDay]    = useState([])
-  const [jobStats,  setJobStats]  = useState([])
-  const [failures,  setFailures]  = useState([])
-  const [loading,   setLoading]   = useState(true)
+  const [summary,  setSummary]  = useState(null)
+  const [perHour,  setPerHour]  = useState([])
+  const [perDay,   setPerDay]   = useState([])
+  const [jobStats, setJobStats] = useState([])
+  const [failures, setFailures] = useState([])
+  const [loading,  setLoading]  = useState(true)
+  const [error,    setError]    = useState('')   // BUG FIX: track fetch errors
 
   useEffect(() => {
-    const fetchAll = () => {
-      Promise.all([
-        getAnalyticsSummary(),
-        getRunsPerHour(),
-        getRunsPerDay(),
-        getJobStats(),
-        getRecentFailures(),
-      ]).then(([s, h, d, j, f]) => {
+    const fetchAll = async () => {
+      try {
+        // BUG FIX: was Promise.all with no .catch — any failure left page stuck loading
+        const [s, h, d, j, f] = await Promise.all([
+          getAnalyticsSummary(),
+          getRunsPerHour(),
+          getRunsPerDay(),
+          getJobStats(),
+          getRecentFailures(),
+        ])
         setSummary(s.data)
         setPerHour(h.data)
         setPerDay(d.data)
         setJobStats(j.data)
         setFailures(f.data)
-      }).finally(() => setLoading(false))
+        setError('')
+      } catch (e) {
+        setError('Failed to load analytics: ' + (e.response?.data?.error || e.message))
+      } finally {
+        setLoading(false)
+      }
     }
-  
+
     fetchAll()
-    const t = setInterval(fetchAll, 15000) // ← refresh every 15s
+    const t = setInterval(fetchAll, 15000)
     return () => clearInterval(t)
   }, [])
 
@@ -74,33 +79,33 @@ export default function DashboardPage() {
     </div>
   )
 
-  // Fill 24 hours for runs per hour chart
+  if (error) return (
+    <div style={{
+      padding:'12px 16px', borderRadius:'var(--r-md)',
+      background:'var(--red-dim)', color:'var(--red)',
+      fontSize:13, borderLeft:'3px solid var(--red)'
+    }}>{error}</div>
+  )
+
   const hourData = Array.from({ length:24 }, (_, i) => {
     const h = String(i).padStart(2, '0')
     const found = perHour.find(r => r.hour === h)
-    return { hour: `${h}:00`, success: found?.success||0, failed: found?.failed||0 }
+    return { hour:`${h}:00`, success:found?.success||0, failed:found?.failed||0 }
   })
 
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
-
-      {/* Header */}
       <div>
-        <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>
-          Dashboard
-        </h1>
-        <p style={{ fontSize:12.5, color:'var(--t3)' }}>
-          Overview of all job activity
-        </p>
+        <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Dashboard</h1>
+        <p style={{ fontSize:12.5, color:'var(--t3)' }}>Overview of all job activity</p>
       </div>
 
-      {/* Summary stats */}
       {summary && (
         <div className="a-up" style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8 }}>
-          <StatCard label="Total Jobs"    value={summary.total_jobs}   color="var(--t1)" />
-          <StatCard label="Active"        value={summary.active_jobs}  color="var(--green)" />
-          <StatCard label="Runs Today"    value={summary.runs_today}   color="var(--accent-lt)" />
-          <StatCard label="Success Rate"  value={`${summary.success_rate}%`}
+          <StatCard label="Total Jobs"   value={summary.total_jobs}  color="var(--t1)" />
+          <StatCard label="Active"       value={summary.active_jobs} color="var(--green)" />
+          <StatCard label="Runs Today"   value={summary.runs_today}  color="var(--accent-lt)" />
+          <StatCard label="Success Rate" value={`${summary.success_rate}%`}
             color={summary.success_rate >= 90 ? 'var(--green)' : summary.success_rate >= 70 ? 'var(--amber)' : 'var(--red)'}
             sub={`${summary.total_runs} total runs`}
           />
@@ -109,22 +114,18 @@ export default function DashboardPage() {
 
       {summary && (
         <div className="a-up d1" style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
-          <StatCard label="Failed Jobs"    value={summary.failed_jobs}   color={summary.failed_jobs > 0 ? 'var(--red)' : 'var(--green)'} />
-          <StatCard label="Total Runs"     value={summary.total_runs}    color="var(--t1)" />
-          <StatCard label="Avg Duration"   value={`${summary.avg_duration}s`} color="var(--amber)" sub="per execution" />
+          <StatCard label="Failed Jobs"  value={summary.failed_jobs}  color={summary.failed_jobs > 0 ? 'var(--red)' : 'var(--green)'} />
+          <StatCard label="Total Runs"   value={summary.total_runs}   color="var(--t1)" />
+          <StatCard label="Avg Duration" value={`${summary.avg_duration}s`} color="var(--amber)" sub="per execution" />
         </div>
       )}
 
-      {/* Runs per hour */}
       <div className="card a-up d2" style={{ padding:'18px 20px' }}>
-        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>
-          Runs — Last 24 Hours
-        </h3>
+        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>Runs — Last 24 Hours</h3>
         <ResponsiveContainer width="100%" height={180}>
           <BarChart data={hourData} barSize={8} barGap={2}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-            <XAxis dataKey="hour" tick={chartStyle} stroke="var(--border)"
-              tickLine={false} interval={3} />
+            <XAxis dataKey="hour" tick={chartStyle} stroke="var(--border)" tickLine={false} interval={3} />
             <YAxis tick={chartStyle} stroke="var(--border)" tickLine={false} width={28} />
             <Tooltip content={<CustomTooltip />} />
             <Bar dataKey="success" name="Success" fill="#3dd68c" radius={[3,3,0,0]} />
@@ -133,11 +134,8 @@ export default function DashboardPage() {
         </ResponsiveContainer>
       </div>
 
-      {/* Runs per day */}
       <div className="card a-up d3" style={{ padding:'18px 20px' }}>
-        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>
-          Runs — Last 30 Days
-        </h3>
+        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>Runs — Last 30 Days</h3>
         <ResponsiveContainer width="100%" height={160}>
           <AreaChart data={perDay}>
             <defs>
@@ -163,32 +161,25 @@ export default function DashboardPage() {
         </ResponsiveContainer>
       </div>
 
-      {/* Job stats table */}
       <div className="card a-up d4" style={{ padding:'18px 20px' }}>
         <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:14 }}>Per-Job Stats</h3>
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
           {jobStats.length === 0 && (
-            <p style={{ color:'var(--t3)', fontSize:13 }}>No data yet</p>
+            <p style={{ color:'var(--t3)', fontSize:13 }}>No data yet — run some jobs first</p>
           )}
           {jobStats.map(job => {
-            const rate = job.total_runs > 0
-              ? Math.round(job.successes / job.total_runs * 100)
-              : 0
+            const rate = job.total_runs > 0 ? Math.round(job.successes / job.total_runs * 100) : 0
             return (
               <div key={job.id} style={{
-                display:'flex', alignItems:'center', gap:12,
-                padding:'10px 12px',
+                display:'flex', alignItems:'center', gap:12, padding:'10px 12px',
                 background:'var(--elevated)', borderRadius:'var(--r-md)'
               }}>
-                {/* Name */}
                 <div style={{ width:160, flexShrink:0 }}>
                   <div style={{ fontWeight:500, fontSize:13, marginBottom:2 }}>{job.name}</div>
                   <span className={`badge ${job.job_type==='http'?'b-accent':job.job_type==='ssh'?'b-amber':'b-gray'}`}>
                     {job.job_type}
                   </span>
                 </div>
-
-                {/* Progress bar */}
                 <div style={{ flex:1 }}>
                   <div style={{ display:'flex', justifyContent:'space-between', marginBottom:4 }}>
                     <span style={{ fontSize:11, color:'var(--t3)' }}>{job.total_runs} runs</span>
@@ -204,19 +195,16 @@ export default function DashboardPage() {
                     }}/>
                   </div>
                 </div>
-
-                {/* Stats */}
-                <div style={{ display:'flex', gap:16, flexShrink:0, fontFamily:"'JetBrains Mono',monospace", fontSize:11 }}>
+                <div style={{ display:'flex', gap:16, flexShrink:0,
+                  fontFamily:"'JetBrains Mono',monospace", fontSize:11 }}>
                   <span style={{ color:'var(--green)' }}>✓ {job.successes}</span>
                   <span style={{ color:'var(--red)'   }}>✕ {job.failures}</span>
                   <span style={{ color:'var(--t3)'    }}>{job.avg_duration ? `${Number(job.avg_duration).toFixed(1)}s` : '—'}</span>
                 </div>
-
-                {/* Last status */}
                 <div style={{
                   width:8, height:8, borderRadius:'50%', flexShrink:0,
                   background: job.last_status==='success' ? 'var(--green)' :
-                               job.last_status==='failed'  ? 'var(--red)'   : 'var(--t3)'
+                               job.last_status==='failed'  ? 'var(--red)'  : 'var(--t3)'
                 }}/>
               </div>
             )
@@ -224,18 +212,14 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Recent failures */}
       {failures.length > 0 && (
         <div className="card a-up d5" style={{ padding:'18px 20px' }}>
-          <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:14 }}>
-            Recent Failures
-          </h3>
+          <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:14 }}>Recent Failures</h3>
           <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
             {failures.map(f => (
               <div key={f.id} style={{
-                display:'flex', alignItems:'center', gap:12,
-                padding:'9px 12px', background:'var(--red-dim)',
-                border:'1px solid rgba(240,107,107,.15)',
+                display:'flex', alignItems:'center', gap:12, padding:'9px 12px',
+                background:'var(--red-dim)', border:'1px solid rgba(240,107,107,.15)',
                 borderRadius:'var(--r-md)'
               }}>
                 <div style={{ width:8, height:8, borderRadius:'50%', background:'var(--red)', flexShrink:0 }}/>
@@ -250,7 +234,7 @@ export default function DashboardPage() {
                   <span style={{ fontFamily:"'JetBrains Mono',monospace", fontSize:11,
                     color:'var(--red)', overflow:'hidden', textOverflow:'ellipsis',
                     whiteSpace:'nowrap', maxWidth:200 }}>
-                    {f.stderr.slice(0, 60)}
+                    {f.stderr.slice(0,60)}
                   </span>
                 )}
                 <span className="badge b-red">exit {f.exit_code}</span>

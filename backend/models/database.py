@@ -111,6 +111,9 @@ def init_db():
         "ALTER TABLE executions ADD COLUMN triggered_by TEXT DEFAULT 'scheduler'",
         "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'",
         "ALTER TABLE users ADD COLUMN onboarded INTEGER DEFAULT 0",
+        "ALTER TABLE jobs ADD COLUMN docker_container TEXT",
+        "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT PRIMARY KEY, timestamps TEXT DEFAULT '[]')",
+        "CREATE TABLE IF NOT EXISTS token_blocklist (jti TEXT PRIMARY KEY, expires_at INTEGER)",
     ]
     for m in migrations:
         try: c.execute(m)

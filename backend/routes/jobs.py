@@ -3,6 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from models.database import get_connection
 from services.scheduler import schedule_job, unschedule_job
 from services.sanitizer import sanitize_command
+import json
 
 jobs_bp = Blueprint('jobs', __name__)
 
@@ -14,6 +15,11 @@ def _get_user(username):
     user = conn.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
     conn.close()
     return dict(user) if user else None
+
+def _can_modify(user, job):
+    if user['role'] in ('admin', 'manager'):
+        return True
+    return job['user_id'] == user['id']
 
 def _payload(d):
     return {
@@ -41,32 +47,41 @@ def _payload(d):
         'notify_on_recover': d.get('notify_on_recover', 0),
     }
 
+def _enrich_owner(jobs, conn):
+    uid_set = list({j['user_id'] for j in jobs if j.get('user_id')})
+    if not uid_set:
+        return jobs
+    ph = ','.join('?' * len(uid_set))
+    users = conn.execute(f'SELECT id, username FROM users WHERE id IN ({ph})', uid_set).fetchall()
+    uid_map = {u['id']: u['username'] for u in users}
+    for j in jobs:
+        j['owner_username'] = uid_map.get(j['user_id'], 'unknown')
+    return jobs
+
 @jobs_bp.route('/', methods=['GET'])
 @jwt_required()
 def get_jobs():
     username = get_jwt_identity()
     user     = _get_user(username)
     tag      = request.args.get('tag', '').strip()
+    conn     = get_connection()
 
-    conn = get_connection()
-
-    # Admin + manager see ALL jobs
     if user and user['role'] in ('admin', 'manager'):
-        rows = conn.execute(
-            'SELECT * FROM jobs ORDER BY created_at DESC'
-        ).fetchall()
+        rows = conn.execute('SELECT * FROM jobs ORDER BY created_at DESC').fetchall()
+        jobs = [dict(r) for r in rows]
+        jobs = _enrich_owner(jobs, conn)
     else:
-        # Regular user sees own + legacy jobs (user_id IS NULL)
+        # BUG FIX: removed "OR user_id IS NULL" — users see only their own jobs
         rows = conn.execute(
-            'SELECT * FROM jobs WHERE user_id=? OR user_id IS NULL ORDER BY created_at DESC',
-            (user['id'],)
+            'SELECT * FROM jobs WHERE user_id=? ORDER BY created_at DESC', (user['id'],)
         ).fetchall()
+        jobs = [dict(r) for r in rows]
+        for j in jobs:
+            j['owner_username'] = username
 
     conn.close()
-    jobs = [dict(r) for r in rows]
 
     if tag:
-        import json
         jobs = [j for j in jobs if tag in json.loads(j.get('tags') or '[]')]
 
     return jsonify(jobs)
@@ -76,9 +91,8 @@ def get_jobs():
 def create_job():
     username = get_jwt_identity()
     user     = _get_user(username)
-    p        = _payload(request.json)
+    p        = _payload(request.json or {})
 
-    # Sanitize shell commands on save
     if p['job_type'] == 'shell':
         is_safe, reason = sanitize_command(p.get('command', ''))
         if not is_safe:
@@ -108,14 +122,25 @@ def create_job():
 @jobs_bp.route('/<int:jid>', methods=['PUT'])
 @jwt_required()
 def update_job(jid):
-    p = {**_payload(request.json), 'id': jid}
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    conn     = get_connection()
+    job      = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+    if not job:
+        conn.close()
+        return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: ownership check added
+    if not _can_modify(user, job):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
 
-    # Sanitize shell commands on save
+    p = {**_payload(request.json or {}), 'id': jid}
     if p['job_type'] == 'shell':
         is_safe, reason = sanitize_command(p.get('command', ''))
         if not is_safe:
+            conn.close()
             return jsonify({'error': f'Command blocked: {reason}'}), 400
-    conn = get_connection()
+
     conn.execute("""
         UPDATE jobs SET name=:name,command=:command,job_type=:job_type,
         http_url=:http_url,http_method=:http_method,http_headers=:http_headers,
@@ -140,8 +165,19 @@ def update_job(jid):
 @jobs_bp.route('/<int:jid>', methods=['DELETE'])
 @jwt_required()
 def delete_job(jid):
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    conn     = get_connection()
+    job      = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+    if not job:
+        conn.close()
+        return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: ownership check added
+    if not _can_modify(user, job):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
+
     unschedule_job(jid)
-    conn = get_connection()
     conn.execute('DELETE FROM executions WHERE job_id=?', (jid,))
     conn.execute('DELETE FROM jobs WHERE id=?', (jid,))
     conn.commit()
@@ -151,11 +187,18 @@ def delete_job(jid):
 @jobs_bp.route('/<int:jid>/toggle', methods=['POST'])
 @jwt_required()
 def toggle_job(jid):
-    conn = get_connection()
-    job  = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    conn     = get_connection()
+    job      = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
     if not job:
         conn.close()
         return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: ownership check added
+    if not _can_modify(user, job):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
+
     new = 0 if job['enabled'] else 1
     conn.execute('UPDATE jobs SET enabled=? WHERE id=?', (new, jid))
     conn.commit()
@@ -167,11 +210,17 @@ def toggle_job(jid):
 @jobs_bp.route('/<int:jid>/run', methods=['POST'])
 @jwt_required()
 def run_now(jid):
-    conn = get_connection()
-    job  = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    conn     = get_connection()
+    job      = _row(conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
     conn.close()
     if not job:
         return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: ownership check added
+    if not _can_modify(user, job):
+        return jsonify({'error': 'Permission denied'}), 403
+
     from services.executor import run_job
     result = run_job(job, triggered_by='manual')
     return jsonify(result)
@@ -179,9 +228,11 @@ def run_now(jid):
 @jobs_bp.route('/bulk', methods=['POST'])
 @jwt_required()
 def bulk_action():
-    d      = request.json
-    action = d.get('action')
-    ids    = d.get('ids', [])
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    d        = request.json or {}
+    action   = d.get('action')
+    ids      = d.get('ids', [])
 
     if not ids or action not in ('enable', 'disable', 'delete'):
         return jsonify({'error': 'Invalid action or empty ids'}), 400
@@ -189,16 +240,22 @@ def bulk_action():
     conn = get_connection()
     ph   = ','.join('?' * len(ids))
 
+    # BUG FIX: regular users can only bulk-act on their own jobs
+    if user['role'] == 'user':
+        jobs = conn.execute(f'SELECT * FROM jobs WHERE id IN ({ph})', ids).fetchall()
+        for job in jobs:
+            if not _can_modify(user, dict(job)):
+                conn.close()
+                return jsonify({'error': 'Permission denied on one or more jobs'}), 403
+
     if action == 'delete':
         for jid in ids: unschedule_job(jid)
         conn.execute(f'DELETE FROM executions WHERE job_id IN ({ph})', ids)
         conn.execute(f'DELETE FROM jobs WHERE id IN ({ph})', ids)
-
     elif action == 'enable':
         conn.execute(f'UPDATE jobs SET enabled=1 WHERE id IN ({ph})', ids)
         jobs = conn.execute(f'SELECT * FROM jobs WHERE id IN ({ph})', ids).fetchall()
         for job in jobs: schedule_job(dict(job))
-
     elif action == 'disable':
         conn.execute(f'UPDATE jobs SET enabled=0 WHERE id IN ({ph})', ids)
         for jid in ids: unschedule_job(jid)
@@ -210,29 +267,30 @@ def bulk_action():
 @jobs_bp.route('/tags', methods=['GET'])
 @jwt_required()
 def get_all_tags():
-    """Return all unique tags across all jobs"""
-    import json
-    conn = get_connection()
-    rows = conn.execute('SELECT tags FROM jobs').fetchall()
+    username = get_jwt_identity()
+    user     = _get_user(username)
+    conn     = get_connection()
+
+    # BUG FIX: users only see tags from their own jobs
+    if user['role'] in ('admin', 'manager'):
+        rows = conn.execute('SELECT tags FROM jobs').fetchall()
+    else:
+        rows = conn.execute('SELECT tags FROM jobs WHERE user_id=?', (user['id'],)).fetchall()
+
     conn.close()
     all_tags = set()
     for row in rows:
         try:
-            tags = json.loads(row['tags'] or '[]')
-            all_tags.update(tags)
+            all_tags.update(json.loads(row['tags'] or '[]'))
         except:
             pass
     return jsonify(sorted(list(all_tags)))
- 
+
 @jobs_bp.route('/check-command', methods=['POST'])
 @jwt_required()
 def check_command():
     from services.sanitizer import sanitize_command, get_warnings
-    command = request.json.get('command', '')
-    is_safe, reason   = sanitize_command(command)
-    warnings          = get_warnings(command) if is_safe else []
-    return jsonify({
-        'safe':     is_safe,
-        'reason':   reason,
-        'warnings': warnings
-    })    
+    command   = (request.json or {}).get('command', '')
+    is_safe, reason = sanitize_command(command)
+    warnings  = get_warnings(command) if is_safe else []
+    return jsonify({'safe': is_safe, 'reason': reason, 'warnings': warnings})

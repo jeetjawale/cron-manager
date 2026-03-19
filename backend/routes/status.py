@@ -1,9 +1,11 @@
 from flask import Blueprint, jsonify, Response
+from flask_jwt_extended import jwt_required, verify_jwt_in_request
 from models.database import get_connection
 
-status_bp = Blueprint('status', __name__)
+status_bp = Blueprint('status', __name__)\
 
 @status_bp.route('/jobs', methods=['GET'])
+@jwt_required()   # BUG FIX: was public — leaked all job names and statuses
 def all_status():
     conn = get_connection()
     jobs = conn.execute("""
@@ -19,22 +21,25 @@ def all_status():
     return jsonify([dict(j) for j in jobs])
 
 @status_bp.route('/jobs/<int:jid>', methods=['GET'])
+@jwt_required()   # BUG FIX: was public
 def job_status(jid):
-    conn = get_connection()
-    job  = conn.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone()
+    conn  = get_connection()
+    job   = conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone()
     if not job:
-        return jsonify({'error':'not found'}), 404
+        conn.close()
+        return jsonify({'error': 'not found'}), 404
     execs = conn.execute("""
         SELECT * FROM executions WHERE job_id=?
         ORDER BY started_at DESC LIMIT 30
-    """,(jid,)).fetchall()
+    """, (jid,)).fetchall()
     conn.close()
     return jsonify({'job': dict(job), 'executions': [dict(e) for e in execs]})
 
 @status_bp.route('/badge/<int:jid>', methods=['GET'])
 def badge(jid):
+    # Badge endpoint stays public — it's meant for README embedding
     conn = get_connection()
-    job  = conn.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone()
+    job  = conn.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone()
     conn.close()
 
     if not job:

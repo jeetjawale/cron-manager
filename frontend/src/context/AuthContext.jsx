@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import axios from 'axios'
+import { logoutUser } from '../api'
 
 const AuthContext = createContext(null)
 
@@ -41,7 +42,10 @@ export function AuthProvider({ children }) {
     setOnboarded(isOnboarded)
   }
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await logoutUser()
+    } catch { /* ignore — token blacklist best effort */ }
     localStorage.removeItem('cm_token')
     localStorage.removeItem('cm_user')
     localStorage.removeItem('cm_role')

@@ -6,43 +6,61 @@ export default function PipelinesPage() {
   const [pipelines, setPipelines] = useState([])
   const [jobs, setJobs]           = useState([])
   const [loading, setLoading]     = useState(true)
+  const [error, setError]         = useState('')   // BUG FIX: error state added
   const [modal, setModal]         = useState(false)
   const [editing, setEditing]     = useState(null)
   const [runs, setRuns]           = useState({})
   const [running, setRunning]     = useState({})
 
   const load = async () => {
-    const [p, j] = await Promise.all([getPipelines(), getJobs()])
-    setPipelines(p.data)
-    setJobs(j.data)
-    setLoading(false)
+    try {
+      // BUG FIX: was no error handling — failures left page stuck loading silently
+      const [p, j] = await Promise.all([getPipelines(), getJobs()])
+      setPipelines(p.data)
+      setJobs(j.data)
+      setError('')
+    } catch (e) {
+      setError('Failed to load: ' + (e.response?.data?.error || e.message))
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => { load() }, [])
 
   const del = async (id) => {
     if (!confirm('Delete pipeline?')) return
-    await deletePipeline(id); load()
+    try { await deletePipeline(id); load() }
+    catch (e) { alert('Delete failed: ' + (e.response?.data?.error || e.message)) }
   }
 
   const run = async (id) => {
     setRunning(r => ({ ...r, [id]: true }))
     try {
       await runPipeline(id)
-      const r = await getPipelineRuns(id)
-      setRuns(prev => ({ ...prev, [id]: r.data }))
+      // Poll runs after a short delay to pick up the result
       setTimeout(async () => {
-        const r2 = await getPipelineRuns(id)
-        setRuns(prev => ({ ...prev, [id]: r2.data }))
-      }, 5000)
-    } catch (e) { alert('Run failed: ' + e.message) }
+        try {
+          const r2 = await getPipelineRuns(id)
+          setRuns(prev => ({ ...prev, [id]: r2.data }))
+        } catch {}
+      }, 3000)
+      setTimeout(async () => {
+        try {
+          const r3 = await getPipelineRuns(id)
+          setRuns(prev => ({ ...prev, [id]: r3.data }))
+        } catch {}
+      }, 8000)
+    } catch (e) { alert('Run failed: ' + (e.response?.data?.error || e.message)) }
     setRunning(r => ({ ...r, [id]: false }))
   }
 
   const toggleRuns = async (id) => {
     if (runs[id]) { setRuns(r => ({ ...r, [id]: null })); return }
-    const r = await getPipelineRuns(id)
-    setRuns(prev => ({ ...prev, [id]: r.data }))
+    try {
+      const r = await getPipelineRuns(id)
+      setRuns(prev => ({ ...prev, [id]: r.data }))
+    } catch (e) { alert('Failed to load runs: ' + e.message) }
   }
 
   const statusColor = s =>
@@ -67,13 +85,21 @@ export default function PipelinesPage() {
         </button>
       </div>
 
+      {error && (
+        <div style={{
+          padding:'9px 12px', borderRadius:'var(--r-md)', marginBottom:14,
+          background:'var(--red-dim)', color:'var(--red)',
+          fontSize:12.5, borderLeft:'3px solid var(--red)'
+        }}>{error}</div>
+      )}
+
       {loading && (
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
           {[1,2].map(i => <div key={i} className="skel" style={{ height:72 }}/>)}
         </div>
       )}
 
-      {!loading && !pipelines.length && (
+      {!loading && !error && !pipelines.length && (
         <div style={{ textAlign:'center', padding:'52px 20px',
           border:'1px dashed var(--border)', borderRadius:'var(--r-lg)' }}>
           <p style={{ fontWeight:500, marginBottom:4 }}>No pipelines yet</p>
@@ -92,14 +118,10 @@ export default function PipelinesPage() {
           const jobNames = steps.map(s => jobs.find(j => j.id === s.job_id)?.name || `#${s.job_id}`)
 
           return (
-            <div key={p.id} className={`card a-up d${Math.min(i+1,4)}`}
-              style={{ overflow:'hidden' }}>
-
-              {/* Header row */}
+            <div key={p.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden' }}>
               <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px' }}>
                 <div style={{ flex:1, minWidth:0 }}>
                   <div style={{ fontWeight:600, fontSize:14, marginBottom:4 }}>{p.name}</div>
-                  {/* Chain visualization */}
                   <div style={{ display:'flex', alignItems:'center', gap:4, flexWrap:'wrap' }}>
                     {jobNames.map((name, idx) => (
                       <span key={idx} style={{ display:'flex', alignItems:'center', gap:4 }}>
@@ -123,7 +145,6 @@ export default function PipelinesPage() {
                 </div>
 
                 <div style={{ display:'flex', gap:4, flexShrink:0 }}>
-                  {/* Run */}
                   <button className="btn-ico" onClick={() => run(p.id)}
                     disabled={running[p.id]} title="Run pipeline"
                     style={{ color: running[p.id] ? 'var(--accent)' : 'var(--t3)' }}>
@@ -140,16 +161,15 @@ export default function PipelinesPage() {
                     }
                   </button>
 
-                  {/* Runs history */}
                   <button className="btn-ico" onClick={() => toggleRuns(p.id)}
                     title="View run history" style={{ color:'var(--t3)' }}>
                     <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
                       stroke="currentColor" strokeWidth="1.8">
-                      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/>
+                      <circle cx="12" cy="12" r="10"/>
+                      <polyline points="12,6 12,12 16,14"/>
                     </svg>
                   </button>
 
-                  {/* Edit */}
                   <button className="btn-ico"
                     onClick={() => { setEditing(p); setModal(true) }} title="Edit">
                     <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
@@ -159,7 +179,6 @@ export default function PipelinesPage() {
                     </svg>
                   </button>
 
-                  {/* Delete */}
                   <button className="btn-ico" onClick={() => del(p.id)} title="Delete"
                     onMouseOver={e => e.currentTarget.style.color = 'var(--red)'}
                     onMouseOut={e => e.currentTarget.style.color = 'var(--t3)'}>
@@ -172,7 +191,6 @@ export default function PipelinesPage() {
                 </div>
               </div>
 
-              {/* Run history */}
               {runs[p.id] && runs[p.id].length > 0 && (
                 <div className="a-in" style={{ borderTop:'1px solid var(--border)',
                   padding:'10px 14px', display:'flex', flexDirection:'column', gap:6 }}>
@@ -180,18 +198,16 @@ export default function PipelinesPage() {
                     textTransform:'uppercase', letterSpacing:'.06em', marginBottom:2 }}>
                     Recent Runs
                   </p>
-                  {runs[p.id].slice(0, 5).map(run => {
+                  {runs[p.id].slice(0,5).map(run => {
                     const results = JSON.parse(run.step_results || '[]')
                     return (
                       <div key={run.id} style={{
-                        display:'flex', alignItems:'center', gap:10,
-                        padding:'7px 10px', background:'var(--elevated)',
-                        borderRadius:'var(--r-md)'
+                        display:'flex', alignItems:'center', gap:10, padding:'7px 10px',
+                        background:'var(--elevated)', borderRadius:'var(--r-md)'
                       }}>
                         <div style={{ width:7, height:7, borderRadius:'50%',
                           background: statusColor(run.status), flexShrink:0 }}/>
-                        <span style={{ fontFamily:"'JetBrains Mono',monospace",
-                          fontSize:11, color:'var(--t3)' }}>
+                        <span style={{ fontFamily:"'JetBrains Mono',monospace", fontSize:11, color:'var(--t3)' }}>
                           {new Date(run.started_at).toLocaleString([],
                             { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}
                         </span>
@@ -203,13 +219,18 @@ export default function PipelinesPage() {
                             <div key={idx} style={{
                               width:16, height:16, borderRadius:3,
                               background: r.exit_code===0 ? 'var(--green)' : 'var(--red)',
-                              title: r.job_name
                             }} title={`${r.job_name}: exit ${r.exit_code}`} />
                           ))}
                         </div>
                       </div>
                     )
                   })}
+                </div>
+              )}
+
+              {runs[p.id] && runs[p.id].length === 0 && (
+                <div style={{ borderTop:'1px solid var(--border)', padding:'10px 14px' }}>
+                  <p style={{ fontSize:12, color:'var(--t3)' }}>No runs yet</p>
                 </div>
               )}
             </div>
@@ -230,38 +251,32 @@ export default function PipelinesPage() {
 }
 
 function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
-  const [name, setName]   = useState(pipeline?.name || '')
-  const [steps, setSteps] = useState(
-    pipeline ? JSON.parse(pipeline.steps || '[]') : []
-  )
+  const [name,   setName]   = useState(pipeline?.name || '')
+  const [steps,  setSteps]  = useState(pipeline ? JSON.parse(pipeline.steps || '[]') : [])
   const [saving, setSaving] = useState(false)
-  const [ready, setReady]   = useState(false)
+  const [ready,  setReady]  = useState(false)
 
   useEffect(() => { requestAnimationFrame(() => setReady(true)) }, [])
-
   const close = () => { setReady(false); setTimeout(onClose, 180) }
 
-  const addStep    = ()      => setSteps(s => [...s, { job_id: '', stop_on_fail: true }])
+  const addStep    = ()      => setSteps(s => [...s, { job_id:'', stop_on_fail:true }])
   const removeStep = (i)     => setSteps(s => s.filter((_, j) => j !== i))
   const setStep    = (i,k,v) => setSteps(s => s.map((st,j) => j===i ? {...st,[k]:v} : st))
-  const moveUp     = (i)     => {
-    if (i === 0) return
-    setSteps(s => { const n=[...s]; [n[i-1],n[i]]=[n[i],n[i-1]]; return n })
-  }
-  const moveDown   = (i)     => {
-    if (i === steps.length-1) return
-    setSteps(s => { const n=[...s]; [n[i],n[i+1]]=[n[i+1],n[i]]; return n })
-  }
+  const moveUp     = (i)     => { if (i===0) return; setSteps(s => { const n=[...s]; [n[i-1],n[i]]=[n[i],n[i-1]]; return n }) }
+  const moveDown   = (i)     => { if (i===steps.length-1) return; setSteps(s => { const n=[...s]; [n[i],n[i+1]]=[n[i+1],n[i]]; return n }) }
 
   const save = async () => {
     if (!name.trim()) { alert('Pipeline name required'); return }
     if (steps.some(s => !s.job_id)) { alert('All steps must have a job selected'); return }
     setSaving(true)
     try {
-      const data = { name, steps, enabled: 1 }
+      const data = { name, steps, enabled:1 }
       pipeline ? await updatePipeline(pipeline.id, data) : await createPipeline(data)
       onSaved()
-    } catch (e) { alert(e.message); setSaving(false) }
+    } catch (e) {
+      alert(e.response?.data?.error || e.message)
+      setSaving(false)
+    }
   }
 
   return (
@@ -275,54 +290,40 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
       <div onClick={e => e.stopPropagation()} className={ready ? 'a-pop' : ''}
         style={{
           width:'100%', maxWidth:480,
-          background:'var(--surface)',
-          border:'1px solid var(--border-hi)',
+          background:'var(--surface)', border:'1px solid var(--border-hi)',
           borderRadius:'var(--r-xl)', overflow:'hidden',
-          boxShadow:'0 24px 60px rgba(0,0,0,.6)',
-          opacity: ready ? 1 : 0
+          boxShadow:'0 24px 60px rgba(0,0,0,.6)', opacity: ready ? 1 : 0
         }}>
-
-        {/* Header */}
         <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between',
           padding:'13px 16px', borderBottom:'1px solid var(--border)' }}>
           <div>
-            <p style={{ fontWeight:600, fontSize:14, color:'var(--t1)' }}>
-              {pipeline ? 'Edit Pipeline' : 'New Pipeline'}
-            </p>
-            <p style={{ fontSize:11, color:'var(--t3)' }}>
-              Jobs run in order — stops on first failure
-            </p>
+            <p style={{ fontWeight:600, fontSize:14 }}>{pipeline ? 'Edit Pipeline' : 'New Pipeline'}</p>
+            <p style={{ fontSize:11, color:'var(--t3)' }}>Jobs run in order — stops on first failure</p>
           </div>
           <button className="btn-ico" onClick={close}>
-            <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="2">
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M18 6 6 18M6 6l12 12"/>
             </svg>
           </button>
         </div>
 
-        {/* Body */}
         <div style={{ padding:'14px 16px', display:'flex', flexDirection:'column',
           gap:14, maxHeight:'calc(90vh - 120px)', overflowY:'auto' }}>
-
           <div>
             <label className="lbl">Pipeline Name</label>
             <input className="inp" value={name}
               onChange={e => setName(e.target.value)} placeholder="Deploy Production" />
           </div>
 
-          {/* Steps */}
           <div>
             <label className="lbl">Steps ({steps.length})</label>
             <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
               {steps.map((step, i) => (
                 <div key={i} style={{
-                  display:'flex', alignItems:'center', gap:8,
-                  padding:'8px 10px',
+                  display:'flex', alignItems:'center', gap:8, padding:'8px 10px',
                   background:'var(--elevated)', borderRadius:'var(--r-md)',
                   border:'1px solid var(--border)'
                 }}>
-                  {/* Step number */}
                   <div style={{
                     width:20, height:20, borderRadius:'50%',
                     background:'var(--accent-dim)', color:'var(--accent-lt)',
@@ -330,17 +331,12 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
                     fontSize:10, fontWeight:700, flexShrink:0
                   }}>{i + 1}</div>
 
-                  {/* Job selector */}
                   <select className="inp" value={step.job_id}
-                    onChange={e => setStep(i, 'job_id', +e.target.value)}
-                    style={{ flex:1 }}>
+                    onChange={e => setStep(i, 'job_id', +e.target.value)} style={{ flex:1 }}>
                     <option value="">Select a job…</option>
-                    {jobs.map(j => (
-                      <option key={j.id} value={j.id}>{j.name}</option>
-                    ))}
+                    {jobs.map(j => <option key={j.id} value={j.id}>{j.name}</option>)}
                   </select>
 
-                  {/* Stop on fail toggle */}
                   <label style={{ display:'flex', alignItems:'center', gap:4,
                     fontSize:11, color:'var(--t3)', cursor:'pointer', flexShrink:0 }}>
                     <input type="checkbox" checked={step.stop_on_fail !== false}
@@ -350,32 +346,24 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
                     stop on fail
                   </label>
 
-                  {/* Move up/down */}
                   <div style={{ display:'flex', flexDirection:'column', gap:1 }}>
                     <button className="btn-ico" onClick={() => moveUp(i)}
                       style={{ padding:2, opacity: i===0?0.3:1 }}>
                       <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="18,15 12,9 6,15"/>
-                      </svg>
+                        stroke="currentColor" strokeWidth="2.5"><polyline points="18,15 12,9 6,15"/></svg>
                     </button>
                     <button className="btn-ico" onClick={() => moveDown(i)}
                       style={{ padding:2, opacity: i===steps.length-1?0.3:1 }}>
                       <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="6,9 12,15 18,9"/>
-                      </svg>
+                        stroke="currentColor" strokeWidth="2.5"><polyline points="6,9 12,15 18,9"/></svg>
                     </button>
                   </div>
 
-                  {/* Remove */}
                   <button className="btn-ico" onClick={() => removeStep(i)}
                     onMouseOver={e => e.currentTarget.style.color='var(--red)'}
                     onMouseOut={e => e.currentTarget.style.color='var(--t3)'}>
                     <svg width={12} height={12} viewBox="0 0 24 24" fill="none"
-                      stroke="currentColor" strokeWidth="2">
-                      <path d="M18 6 6 18M6 6l12 12"/>
-                    </svg>
+                      stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
                   </button>
                 </div>
               ))}
@@ -388,13 +376,10 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
           </div>
         </div>
 
-        {/* Footer */}
         <div style={{ display:'flex', justifyContent:'flex-end', gap:8,
-          padding:'11px 16px', borderTop:'1px solid var(--border)',
-          background:'var(--bg2)' }}>
+          padding:'11px 16px', borderTop:'1px solid var(--border)', background:'var(--bg2)' }}>
           <button className="btn btn-g" onClick={close}>Cancel</button>
-          <button className="btn btn-p" onClick={save} disabled={saving}
-            style={{ minWidth:100 }}>
+          <button className="btn btn-p" onClick={save} disabled={saving} style={{ minWidth:100 }}>
             {saving ? 'Saving…' : pipeline ? 'Save Changes' : 'Create Pipeline'}
           </button>
         </div>

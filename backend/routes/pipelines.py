@@ -7,59 +7,84 @@ import json, threading
 
 pipelines_bp = Blueprint('pipelines', __name__)
 
-def _get_user_id(username):
+def _get_user(username):
     conn = get_connection()
-    user = conn.execute('SELECT id FROM users WHERE username=?', (username,)).fetchone()
+    user = conn.execute('SELECT * FROM users WHERE username=?', (username,)).fetchone()
     conn.close()
-    return user['id'] if user else None
+    return dict(user) if user else None
+
+def _can_modify(user, pipeline):
+    if user['role'] in ('admin', 'manager'):
+        return True
+    return pipeline['user_id'] == user['id']
 
 @pipelines_bp.route('/', methods=['GET'])
 @jwt_required()
 def get_pipelines():
-    user_id = _get_user_id(get_jwt_identity())
+    user    = _get_user(get_jwt_identity())
     conn    = get_connection()
-    rows    = conn.execute(
-        'SELECT * FROM pipelines WHERE user_id=? ORDER BY created_at DESC', (user_id,)
-    ).fetchall()
+    # Admin/manager see all pipelines; users see only their own
+    if user['role'] in ('admin', 'manager'):
+        rows = conn.execute('SELECT * FROM pipelines ORDER BY created_at DESC').fetchall()
+    else:
+        rows = conn.execute(
+            'SELECT * FROM pipelines WHERE user_id=? ORDER BY created_at DESC', (user['id'],)
+        ).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
 
 @pipelines_bp.route('/', methods=['POST'])
 @jwt_required()
 def create_pipeline():
-    d       = request.json
-    user_id = _get_user_id(get_jwt_identity())
-    conn    = get_connection()
-    cur     = conn.execute("""
+    d    = request.json or {}
+    user = _get_user(get_jwt_identity())
+    conn = get_connection()
+    cur  = conn.execute("""
         INSERT INTO pipelines (user_id, name, steps, enabled)
         VALUES (?, ?, ?, ?)
-    """, (user_id, d['name'], json.dumps(d.get('steps', [])), d.get('enabled', 1)))
+    """, (user['id'], d['name'], json.dumps(d.get('steps', [])), d.get('enabled', 1)))
     conn.commit()
-    pipeline = dict(conn.execute(
-        'SELECT * FROM pipelines WHERE id=?', (cur.lastrowid,)
-    ).fetchone())
+    pipeline = dict(conn.execute('SELECT * FROM pipelines WHERE id=?', (cur.lastrowid,)).fetchone())
     conn.close()
     return jsonify(pipeline), 201
 
 @pipelines_bp.route('/<int:pid>', methods=['PUT'])
 @jwt_required()
 def update_pipeline(pid):
-    d    = request.json
+    user = _get_user(get_jwt_identity())
     conn = get_connection()
+    pl   = conn.execute('SELECT * FROM pipelines WHERE id=?', (pid,)).fetchone()
+    if not pl:
+        conn.close()
+        return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: any user could edit any pipeline
+    if not _can_modify(user, dict(pl)):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
+
+    d = request.json or {}
     conn.execute("""
         UPDATE pipelines SET name=?, steps=?, enabled=? WHERE id=?
     """, (d['name'], json.dumps(d.get('steps', [])), d.get('enabled', 1), pid))
     conn.commit()
-    pipeline = dict(conn.execute(
-        'SELECT * FROM pipelines WHERE id=?', (pid,)
-    ).fetchone())
+    pipeline = dict(conn.execute('SELECT * FROM pipelines WHERE id=?', (pid,)).fetchone())
     conn.close()
     return jsonify(pipeline)
 
 @pipelines_bp.route('/<int:pid>', methods=['DELETE'])
 @jwt_required()
 def delete_pipeline(pid):
+    user = _get_user(get_jwt_identity())
     conn = get_connection()
+    pl   = conn.execute('SELECT * FROM pipelines WHERE id=?', (pid,)).fetchone()
+    if not pl:
+        conn.close()
+        return jsonify({'error': 'Not found'}), 404
+    # BUG FIX: any user could delete any pipeline
+    if not _can_modify(user, dict(pl)):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
+
     conn.execute('DELETE FROM pipeline_runs WHERE pipeline_id=?', (pid,))
     conn.execute('DELETE FROM pipelines WHERE id=?', (pid,))
     conn.commit()
@@ -69,13 +94,18 @@ def delete_pipeline(pid):
 @pipelines_bp.route('/<int:pid>/run', methods=['POST'])
 @jwt_required()
 def run_pipeline(pid):
-    conn     = get_connection()
+    user = _get_user(get_jwt_identity())
+    conn = get_connection()
     pipeline = conn.execute('SELECT * FROM pipelines WHERE id=?', (pid,)).fetchone()
     if not pipeline:
         conn.close()
         return jsonify({'error': 'Pipeline not found'}), 404
+    # BUG FIX: any user could trigger any pipeline
+    if not _can_modify(user, dict(pipeline)):
+        conn.close()
+        return jsonify({'error': 'Permission denied'}), 403
 
-    steps = json.loads(pipeline['steps'] or '[]')
+    steps  = json.loads(pipeline['steps'] or '[]')
     run_id = conn.execute("""
         INSERT INTO pipeline_runs (pipeline_id, started_at, status, step_results)
         VALUES (?, ?, 'running', '[]')
@@ -83,7 +113,6 @@ def run_pipeline(pid):
     conn.commit()
     conn.close()
 
-    # Run pipeline in background thread
     def execute_pipeline():
         step_results = []
         status       = 'success'
@@ -112,7 +141,7 @@ def run_pipeline(pid):
             if result['exit_code'] != 0:
                 status = 'failed'
                 if step.get('stop_on_fail', True):
-                    break  # Stop chain on failure
+                    break
 
         conn3 = get_connection()
         conn3.execute("""

@@ -1,6 +1,12 @@
 import axios from 'axios'
 
-const api = axios.create({ baseURL: 'http://localhost:5000/api' })
+// In dev, Vite proxies /api → http://localhost:5000, so no CORS issues.
+// In Docker/prod, set VITE_API_URL=http://backend:5000 (or your domain).
+const BASE = import.meta.env.VITE_API_URL
+  ? `${import.meta.env.VITE_API_URL}/api`
+  : '/api'
+
+const api = axios.create({ baseURL: BASE })
 
 api.interceptors.request.use(config => {
   const token = localStorage.getItem('cm_token')
@@ -46,7 +52,7 @@ export const generateCron = (text) => api.post('/ai/cron', { text })
 
 // Status
 export const getAllStatus = ()    => api.get('/status/jobs')
-export const getBadgeUrl  = (id)  => `http://localhost:5000/api/status/badge/${id}`
+export const getBadgeUrl  = (id)  => `${BASE}/status/badge/${id}`
 
 // Backup
 export const exportBackup = ()    => api.get('/backup/export')
@@ -76,4 +82,5 @@ export const updateUserRole = (id, role) => api.put(`/auth/users/${id}/role`, { 
 export const checkCommand = (command) => api.post('/jobs/check-command', { command })
 
 export const completeOnboarding = ()    => api.post('/auth/onboarding/complete')
-export const resetOnboarding    = (uid) => api.post(`/auth/onboarding/reset/${uid}`)
+export const resetOnboarding = (uid) => api.post(`/auth/onboarding/reset/${uid}`)
+export const logoutUser = () => api.post('/auth/logout')
