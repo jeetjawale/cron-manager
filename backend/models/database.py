@@ -1,10 +1,13 @@
 import sqlite3
+
 from config import Config
+
 
 def get_connection():
     conn = sqlite3.connect(Config.DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
 
 def init_db():
     conn = get_connection()
@@ -116,8 +119,10 @@ def init_db():
         "CREATE TABLE IF NOT EXISTS token_blocklist (jti TEXT PRIMARY KEY, expires_at INTEGER)",
     ]
     for m in migrations:
-        try: c.execute(m)
-        except: pass
+        try:
+            c.execute(m)
+        except Exception:
+            pass
 
     conn.commit()
     conn.close()

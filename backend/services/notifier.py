@@ -1,46 +1,50 @@
-import requests
 import smtplib
-from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+import requests
 from config import Config
+
 
 def notify(message: str):
     """Send to all configured channels"""
     _telegram(message)
     _email(message)
 
+
 def _telegram(message: str):
-    token   = Config.TELEGRAM_BOT_TOKEN
+    token = Config.TELEGRAM_BOT_TOKEN
     chat_id = Config.TELEGRAM_CHAT_ID
     if not token or not chat_id:
         return
     try:
         requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={'chat_id': chat_id, 'text': message, 'parse_mode': 'Markdown'},
-            timeout=10
+            json={"chat_id": chat_id, "text": message, "parse_mode": "Markdown"},
+            timeout=10,
         )
     except Exception as e:
         print(f"[Telegram] Error: {e}")
+
 
 def _email(message: str):
     smtp_host = Config.SMTP_HOST
     smtp_port = Config.SMTP_PORT
     smtp_user = Config.SMTP_USER
     smtp_pass = Config.SMTP_PASS
-    smtp_to   = Config.SMTP_TO
+    smtp_to = Config.SMTP_TO
 
     if not all([smtp_host, smtp_user, smtp_pass, smtp_to]):
         return
 
     try:
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = f"CronManager Alert"
-        msg['From']    = smtp_user
-        msg['To']      = smtp_to
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = "CronManager Alert"
+        msg["From"] = smtp_user
+        msg["To"] = smtp_to
 
         # Plain text
-        msg.attach(MIMEText(message, 'plain'))
+        msg.attach(MIMEText(message, "plain"))
 
         # HTML version
         html = f"""
@@ -52,12 +56,12 @@ def _email(message: str):
             </div>
             <pre style="background:#0c0c10;padding:14px;border-radius:8px;color:#f0f0f5;font-size:13px;white-space:pre-wrap;word-break:break-all">{message}</pre>
             <p style="color:#4a4a5e;font-size:11px;margin-top:12px">
-              View your jobs at <a href="http://localhost:5173" style="color:#5b5fc7">cronmanager</a>
+              View your jobs at <a href="{Config.FRONTEND_URL}" style="color:#5b5fc7">cronmanager</a>
             </p>
           </div>
         </div>
         """
-        msg.attach(MIMEText(html, 'html'))
+        msg.attach(MIMEText(html, "html"))
 
         with smtplib.SMTP(smtp_host, int(smtp_port)) as server:
             server.starttls()
