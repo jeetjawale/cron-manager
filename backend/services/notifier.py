@@ -1,3 +1,4 @@
+import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -5,16 +6,39 @@ from email.mime.text import MIMEText
 import requests
 from config import Config
 
+log = logging.getLogger(__name__)
+
 
 def notify(message: str):
-    """Send to all configured channels"""
-    _telegram(message)
-    _email(message)
+    """Send to all globally configured channels (admin fallback)."""
+    _telegram(message, Config.TELEGRAM_CHAT_ID)
+    _email(message, Config.SMTP_TO)
 
 
-def _telegram(message: str):
+def notify_user(message: str, user: dict):
+    """Send to a specific user's configured channels.
+    Falls back to global config if the user has no contact details set.
+    """
+    sent = False
+
+    user_email = (user or {}).get("email", "").strip()
+    user_telegram = (user or {}).get("telegram_chat_id", "").strip()
+
+    if user_telegram:
+        _telegram(message, user_telegram)
+        sent = True
+    if user_email:
+        _email(message, user_email)
+        sent = True
+
+    # No personal contact details — fall back to global config so alerts
+    # don't silently disappear
+    if not sent:
+        notify(message)
+
+
+def _telegram(message: str, chat_id: str):
     token = Config.TELEGRAM_BOT_TOKEN
-    chat_id = Config.TELEGRAM_CHAT_ID
     if not token or not chat_id:
         return
     try:
@@ -24,15 +48,14 @@ def _telegram(message: str):
             timeout=10,
         )
     except Exception as e:
-        print(f"[Telegram] Error: {e}")
+        log.error("[Telegram] Failed to send notification: %s", e)
 
 
-def _email(message: str):
+def _email(message: str, smtp_to: str):
     smtp_host = Config.SMTP_HOST
     smtp_port = Config.SMTP_PORT
     smtp_user = Config.SMTP_USER
     smtp_pass = Config.SMTP_PASS
-    smtp_to = Config.SMTP_TO
 
     if not all([smtp_host, smtp_user, smtp_pass, smtp_to]):
         return
@@ -67,6 +90,6 @@ def _email(message: str):
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.sendmail(smtp_user, smtp_to, msg.as_string())
-            print(f"[Email] Sent to {smtp_to}")
+            log.info("[Email] Sent to %s", smtp_to)
     except Exception as e:
-        print(f"[Email] Error: {e}")
+        log.error("[Email] Failed to send notification: %s", e)

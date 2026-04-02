@@ -5,7 +5,7 @@ BLOCKED_PATTERNS = [
     # Filesystem destruction
     r"rm\s+-rf?\s+/",
     r"rm\s+--no-preserve-root",
-    r":\(\)\{.*\}",  # fork bomb
+    r":\s*\(\s*\)\s*\{.*\}",  # fork bomb (handles spaces like ": () { :|:& }; :")
     r"mkfs\.",  # format filesystem
     r"dd\s+.*of=/dev/",  # write to raw device
     r">\s*/dev/sd",  # overwrite disk

@@ -1,11 +1,19 @@
+import logging
 import sqlite3
 
 from config import Config
+
+log = logging.getLogger(__name__)
 
 
 def get_connection():
     conn = sqlite3.connect(Config.DB_PATH)
     conn.row_factory = sqlite3.Row
+    # WAL mode: readers don't block writers and vice versa.
+    # Essential for concurrent API requests + background scheduler.
+    conn.execute("PRAGMA journal_mode=WAL")
+    # Wait up to 5 s instead of raising "database is locked" immediately.
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
@@ -117,6 +125,9 @@ def init_db():
         "ALTER TABLE jobs ADD COLUMN docker_container TEXT",
         "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT PRIMARY KEY, timestamps TEXT DEFAULT '[]')",
         "CREATE TABLE IF NOT EXISTS token_blocklist (jti TEXT PRIMARY KEY, expires_at INTEGER)",
+        # Per-user notification contact details
+        "ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT DEFAULT ''",
     ]
     for m in migrations:
         try:
@@ -126,4 +137,4 @@ def init_db():
 
     conn.commit()
     conn.close()
-    print("✅ Database initialized")
+    log.info("Database initialized")

@@ -16,6 +16,7 @@ import LoginPage from "./pages/LoginPage";
 import PipelinesPage from "./pages/PipelinesPage";
 import UsersPage from "./pages/UsersPage";
 import OnboardingPage from "./pages/OnboardingPage";
+import AccountPage from "./pages/AccountPage";
 
 const NAV = [
   {
@@ -274,6 +275,30 @@ function Layout() {
           {/* Username */}
           <span style={{ fontSize: 12, color: "var(--t2)" }}>{user}</span>
 
+          {/* Account / notification settings */}
+          <NavLink
+            to="/account"
+            title="Account settings"
+            style={({ isActive }) => ({
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 28,
+              height: 28,
+              borderRadius: "var(--r-sm)",
+              background: isActive ? "var(--elevated)" : "transparent",
+              color: isActive ? "var(--t1)" : "var(--t2)",
+              border: "none",
+              cursor: "pointer",
+              transition: "all .15s",
+            })}
+          >
+            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </NavLink>
+
           {/* Logout */}
           <button className="btn-ico" onClick={logout} title="Logout">
             <svg
@@ -311,6 +336,7 @@ function Layout() {
           <Route path="/executions" element={<ExecutionsPage />} />
           <Route path="/backup" element={<BackupPage />} />
           <Route path="/users" element={<UsersPage />} />
+          <Route path="/account" element={<AccountPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

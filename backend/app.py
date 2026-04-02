@@ -1,10 +1,29 @@
+import logging
 import os
 import time as _time
 
 from config import Config
-from flask import Flask
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+# FORMAT: timestamp  level  logger-name: message
+# In Docker / production stdout is captured by the container runtime.
+# In dev you see the same output in your terminal.
+logging.basicConfig(
+    level=logging.DEBUG if Config.DEBUG else logging.INFO,
+    format="%(asctime)s [%(levelname)-8s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+# Silence noisy third-party loggers unless something actually breaks
+logging.getLogger("apscheduler").setLevel(logging.WARNING)
+logging.getLogger("werkzeug").setLevel(logging.WARNING)
+logging.getLogger("engineio").setLevel(logging.WARNING)
+logging.getLogger("socketio").setLevel(logging.WARNING)
+
+log = logging.getLogger(__name__)
+
+from flask import Flask, request as flask_request
 from flask_cors import CORS
-from flask_jwt_extended import JWTManager
+from flask_jwt_extended import JWTManager, decode_token
 from flask_socketio import SocketIO
 from models.database import get_connection as _get_conn
 from models.database import init_db
@@ -30,7 +49,7 @@ jwt = JWTManager(app)
 socketio = SocketIO(
     app,
     cors_allowed_origins=Config.FRONTEND_URL,
-    async_mode="threading",
+    
     logger=False,
     engineio_logger=False,
 )
@@ -73,12 +92,28 @@ def health():
 
 @socketio.on("connect")
 def on_connect():
-    print("WS connected")
+    # Verify JWT on WebSocket connect — reject unauthenticated clients.
+    # The client can pass the token as a query param (?token=...) or via
+    # the Authorization header.
+    token = flask_request.args.get("token", "")
+    if not token:
+        auth = flask_request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if not token:
+        log.warning("WebSocket connection rejected: no token provided")
+        return False  # reject connection
+    try:
+        decode_token(token)
+    except Exception:
+        log.warning("WebSocket connection rejected: invalid token")
+        return False  # reject connection
+    log.debug("WebSocket client connected")
 
 
 @socketio.on("disconnect")
 def on_disconnect():
-    print("WS disconnected")
+    log.debug("WebSocket client disconnected")
 
 
 # ---------------------------------------------------------------------------

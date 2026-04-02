@@ -1,8 +1,10 @@
 import json
+import threading
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 from services.sanitizer import sanitize_command
 from services.scheduler import schedule_job, unschedule_job
 
@@ -13,13 +15,6 @@ def _row(row):
     return dict(row) if row else None
 
 
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
-
-
 def _can_modify(user, job):
     if user["role"] in ("admin", "manager"):
         return True
@@ -28,7 +23,7 @@ def _can_modify(user, job):
 
 def _payload(d):
     return {
-        "name": d["name"],
+        "name": d.get("name", ""),
         "command": d.get("command", ""),
         "job_type": d.get("job_type", "shell"),
         "http_url": d.get("http_url", ""),
@@ -40,7 +35,8 @@ def _payload(d):
         "ssh_user": d.get("ssh_user", ""),
         "ssh_password": d.get("ssh_password", ""),
         "ssh_key_path": d.get("ssh_key_path", ""),
-        "cron_expr": d["cron_expr"],
+        "docker_container": d.get("docker_container", ""),
+        "cron_expr": d.get("cron_expr", ""),
         "enabled": d.get("enabled", 1),
         "depends_on": d.get("depends_on") or None,
         "retry_count": d.get("retry_count", 0),
@@ -71,7 +67,7 @@ def _enrich_owner(jobs, conn):
 @jwt_required()
 def get_jobs():
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     tag = request.args.get("tag", "").strip()
     conn = get_connection()
 
@@ -104,7 +100,7 @@ def get_jobs():
 @jwt_required()
 def create_job():
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     p = _payload(request.json or {})
 
     if p["job_type"] == "shell":
@@ -114,18 +110,24 @@ def create_job():
 
     if not user:
         return jsonify({"error": "User not found"}), 404
+
+    if not p["name"].strip():
+        return jsonify({"error": "name is required"}), 400
+    if not p["cron_expr"].strip():
+        return jsonify({"error": "cron_expr is required"}), 400
+
     p["user_id"] = user["id"]
     conn = get_connection()
     cur = conn.execute(
         """
         INSERT INTO jobs
         (user_id,name,command,job_type,http_url,http_method,http_headers,http_body,
-         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
+         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,docker_container,
          cron_expr,enabled,depends_on,retry_count,retry_delay,
          timeout_seconds,env_vars,tags,notify_on_fail,notify_on_recover)
         VALUES
         (:user_id,:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
-         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
+         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,:docker_container,
          :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
          :timeout_seconds,:env_vars,:tags,:notify_on_fail,:notify_on_recover)
     """,
@@ -145,7 +147,7 @@ def create_job():
 @jwt_required()
 def update_job(jid):
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -172,6 +174,7 @@ def update_job(jid):
         http_url=:http_url,http_method=:http_method,http_headers=:http_headers,
         http_body=:http_body,ssh_host=:ssh_host,ssh_port=:ssh_port,
         ssh_user=:ssh_user,ssh_password=:ssh_password,ssh_key_path=:ssh_key_path,
+        docker_container=:docker_container,
         cron_expr=:cron_expr,enabled=:enabled,depends_on=:depends_on,
         retry_count=:retry_count,retry_delay=:retry_delay,
         timeout_seconds=:timeout_seconds,env_vars=:env_vars,tags=:tags,
@@ -195,7 +198,7 @@ def update_job(jid):
 @jwt_required()
 def delete_job(jid):
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -221,7 +224,7 @@ def delete_job(jid):
 @jwt_required()
 def toggle_job(jid):
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -250,7 +253,7 @@ def toggle_job(jid):
 @jwt_required()
 def run_now(jid):
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     conn.close()
@@ -264,21 +267,30 @@ def run_now(jid):
 
     from services.executor import run_job
 
-    result = run_job(job, triggered_by="manual")
-    return jsonify(result)
+    def _execute():
+        run_job(job, triggered_by="manual")
+
+    threading.Thread(target=_execute, daemon=True).start()
+    return jsonify({"status": "started", "job_id": jid})
 
 
 @jobs_bp.route("/bulk", methods=["POST"])
 @jwt_required()
 def bulk_action():
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     d = request.json or {}
     action = d.get("action")
     ids = d.get("ids", [])
 
     if not ids or action not in ("enable", "disable", "delete"):
         return jsonify({"error": "Invalid action or empty ids"}), 400
+
+    # Validate that all ids are integers to prevent type confusion
+    try:
+        ids = [int(i) for i in ids]
+    except (ValueError, TypeError):
+        return jsonify({"error": "All ids must be integers"}), 400
 
     if not user:
         return jsonify({"error": "User not found"}), 404
@@ -318,7 +330,7 @@ def bulk_action():
 @jwt_required()
 def get_all_tags():
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()

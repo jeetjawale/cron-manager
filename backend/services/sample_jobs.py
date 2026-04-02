@@ -1,4 +1,8 @@
+import logging
+
 from models.database import get_connection
+
+log = logging.getLogger(__name__)
 
 SAMPLE_JOBS = [
     {
@@ -101,4 +105,4 @@ def seed_sample_jobs(user_id: int):
 
     conn.commit()
     conn.close()
-    print(f"🌱 Seeded {len(SAMPLE_JOBS)} sample jobs")
+    log.info("Seeded %d sample jobs", len(SAMPLE_JOBS))

@@ -3,15 +3,9 @@ from datetime import datetime
 from flask import Blueprint, jsonify
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 
 analytics_bp = Blueprint("analytics", __name__)
-
-
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
 
 
 def _is_privileged(user):
@@ -21,7 +15,7 @@ def _is_privileged(user):
 @analytics_bp.route("/summary", methods=["GET"])
 @jwt_required()
 def summary():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -100,7 +94,7 @@ def summary():
 @analytics_bp.route("/runs_per_hour", methods=["GET"])
 @jwt_required()
 def runs_per_hour():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -137,7 +131,7 @@ def runs_per_hour():
 @analytics_bp.route("/runs_per_day", methods=["GET"])
 @jwt_required()
 def runs_per_day():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -174,7 +168,7 @@ def runs_per_day():
 @analytics_bp.route("/job_stats", methods=["GET"])
 @jwt_required()
 def job_stats():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -214,7 +208,7 @@ def job_stats():
 @analytics_bp.route("/recent_failures", methods=["GET"])
 @jwt_required()
 def recent_failures():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -245,7 +239,7 @@ def recent_failures():
 @analytics_bp.route("/sparkline/<int:job_id>", methods=["GET"])
 @jwt_required()
 def sparkline(job_id):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 

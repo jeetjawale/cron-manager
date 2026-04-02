@@ -1,15 +1,9 @@
 from flask import Blueprint, Response, jsonify
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 
 status_bp = Blueprint("status", __name__)
-
-
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
 
 
 def _is_privileged(user):
@@ -19,7 +13,7 @@ def _is_privileged(user):
 @status_bp.route("/jobs", methods=["GET"])
 @jwt_required()
 def all_status():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -57,7 +51,7 @@ def all_status():
 @status_bp.route("/jobs/<int:jid>", methods=["GET"])
 @jwt_required()
 def job_status(jid):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 

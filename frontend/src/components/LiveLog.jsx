@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
-// BUG FIX: hardcoded 'http://localhost:5000' — broken in Docker/production
-const WS_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+// In dev, Vite proxies /socket.io → backend, so use '' (relative).
+// In prod, VITE_API_URL points to the backend origin.
+const WS_URL = import.meta.env.VITE_API_URL || ''
 
 let socket = null
 
 export function getSocket() {
   if (!socket) {
-    socket = io(WS_URL, { transports: ['websocket'] })
+    const token = localStorage.getItem('cm_token') || ''
+    socket = io(WS_URL, {
+      transports: ['websocket'],
+      query: { token },
+    })
   }
   return socket
 }

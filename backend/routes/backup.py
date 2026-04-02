@@ -1,21 +1,15 @@
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 
 backup_bp = Blueprint("backup", __name__)
-
-
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
 
 
 @backup_bp.route("/export", methods=["GET"])
 @jwt_required()
 def export_jobs():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -47,7 +41,7 @@ def export_jobs():
 @backup_bp.route("/import", methods=["POST"])
 @jwt_required()
 def import_jobs():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
 

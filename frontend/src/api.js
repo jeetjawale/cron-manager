@@ -89,3 +89,7 @@ export const completeOnboarding = () => api.post("/auth/onboarding/complete");
 export const resetOnboarding = (uid) =>
   api.post(`/auth/onboarding/reset/${uid}`);
 export const logoutUser = () => api.post("/auth/logout");
+
+// Notification settings
+export const getNotificationSettings = () => api.get("/auth/me/notifications");
+export const updateNotificationSettings = (d) => api.put("/auth/me/notifications", d);

@@ -1,22 +1,16 @@
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 
 executions_bp = Blueprint("executions", __name__)
-
-
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
 
 
 @executions_bp.route("/", methods=["GET"])
 @jwt_required()
 def get_all():
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     if not user:
         return jsonify({"error": "User not found"}), 404
     search = request.args.get("q", "").strip()
@@ -59,7 +53,7 @@ def get_all():
 @jwt_required()
 def get_by_job(job_id):
     username = get_jwt_identity()
-    user = _get_user(username)
+    user = get_user_by_username(username)
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()

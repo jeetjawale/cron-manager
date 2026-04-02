@@ -5,16 +5,10 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
+from services.auth_helpers import get_user_by_username
 from services.executor import run_job
 
 pipelines_bp = Blueprint("pipelines", __name__)
-
-
-def _get_user(username):
-    conn = get_connection()
-    user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
-    return dict(user) if user else None
 
 
 def _can_modify(user, pipeline):
@@ -26,7 +20,7 @@ def _can_modify(user, pipeline):
 @pipelines_bp.route("/", methods=["GET"])
 @jwt_required()
 def get_pipelines():
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -48,7 +42,7 @@ def get_pipelines():
 @jwt_required()
 def create_pipeline():
     d = request.json or {}
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -70,7 +64,7 @@ def create_pipeline():
 @pipelines_bp.route("/<int:pid>", methods=["PUT"])
 @jwt_required()
 def update_pipeline(pid):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -101,7 +95,7 @@ def update_pipeline(pid):
 @pipelines_bp.route("/<int:pid>", methods=["DELETE"])
 @jwt_required()
 def delete_pipeline(pid):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -124,7 +118,7 @@ def delete_pipeline(pid):
 @pipelines_bp.route("/<int:pid>/run", methods=["POST"])
 @jwt_required()
 def run_pipeline(pid):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -203,7 +197,7 @@ def run_pipeline(pid):
 @pipelines_bp.route("/<int:pid>/runs", methods=["GET"])
 @jwt_required()
 def get_runs(pid):
-    user = _get_user(get_jwt_identity())
+    user = get_user_by_username(get_jwt_identity())
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()

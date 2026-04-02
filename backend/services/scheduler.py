@@ -1,7 +1,11 @@
+import logging
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from models.database import get_connection
 from services.executor import run_job
+
+log = logging.getLogger(__name__)
 
 scheduler = BackgroundScheduler()
 
@@ -17,7 +21,7 @@ def load_jobs():
 def schedule_job(job):
     parts = job["cron_expr"].split()
     if len(parts) != 5:
-        print(f"⚠️ Invalid cron for job {job['id']}: {job['cron_expr']}")
+        log.warning("Invalid cron for job %s: %s", job['id'], job['cron_expr'])
         return
 
     trigger = CronTrigger(
@@ -33,7 +37,7 @@ def schedule_job(job):
         name=job["name"],
         replace_existing=True
     )
-    print(f"✅ Scheduled: {job['name']} [{job['cron_expr']}]")
+    log.info("Scheduled: %s [%s]", job['name'], job['cron_expr'])
 
 def unschedule_job(job_id):
     try:
@@ -44,4 +48,4 @@ def unschedule_job(job_id):
 def start_scheduler():
     scheduler.start()
     load_jobs()
-    print("🚀 Scheduler started")
+    log.info("Scheduler started")

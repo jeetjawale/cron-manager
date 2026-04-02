@@ -1,6 +1,7 @@
 import base64
 import hashlib as _hl
 import json
+import logging
 import subprocess
 import time
 from datetime import datetime
@@ -11,6 +12,8 @@ from cryptography.fernet import Fernet
 from models.database import get_connection
 
 from services.sanitizer import get_warnings, sanitize_command
+
+log = logging.getLogger(__name__)
 
 
 def _get_fernet():
@@ -122,29 +125,52 @@ def _run_shell(job, triggered_by):
 
     timeout = int(job.get("timeout_seconds") or 0) or None
     exit_code = -1  # BUG FIX: initialize so it's always defined
+    timed_out = False  # initialize here so it's always in scope
 
     try:
         proc = subprocess.Popen(
-            command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+            command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True  # needed for process-group kill on timeout
         )
+        import select as _select, time as _time_mod
+        _start = _time_mod.time()
+
         try:
             ps = psutil.Process(proc.pid)
             while proc.poll() is None:
-                cpu_s.append(ps.cpu_percent(interval=0.5))
+                # Honour timeout in the monitoring loop — readline() blocks forever
+                # on a process that writes nothing to stdout, bypassing timeout.
+                if timeout and (_time_mod.time() - _start) >= timeout:
+                    break
+                cpu_s.append(ps.cpu_percent(interval=0.2))
                 mem_s.append(ps.memory_info().rss / 1024 / 1024)
-                line = proc.stdout.readline() if proc.stdout else b""
-                if line:
-                    decoded = line.decode(errors="replace")
-                    all_stdout.append(decoded)
-                    emit_log(job_id, {"type": "stdout", "data": decoded})
+                # Non-blocking stdout read (0.3 s poll) so timeout fires promptly
+                if proc.stdout and _select.select([proc.stdout], [], [], 0.3)[0]:
+                    line = proc.stdout.readline()
+                    if line:
+                        decoded = line.decode(errors="replace")
+                        all_stdout.append(decoded)
+                        emit_log(job_id, {"type": "stdout", "data": decoded})
         except psutil.NoSuchProcess:
             pass
 
         timed_out = False
+        # Use whatever timeout budget is left after the monitoring loop
+        remaining_timeout = None
+        if timeout:
+            elapsed = _time_mod.time() - _start
+            remaining_timeout = max(0.05, timeout - elapsed)
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            stdout, stderr = proc.communicate(timeout=remaining_timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            # Kill the whole process group so child processes spawned by the
+            # shell wrapper (e.g. `sleep 10` inside `bash -c 'sleep 10'`) are
+            # also terminated immediately, making proc.communicate() return fast.
+            try:
+                import os as _os, signal as _sig
+                _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+            except Exception:
+                proc.kill()
             stdout, stderr = proc.communicate()
             timed_out = True
             # BUG FIX: exit_code was set to -9 then unconditionally overwritten by proc.returncode
@@ -169,6 +195,10 @@ def _run_shell(job, triggered_by):
     stderr_str = (
         stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
     )
+    # When the job was killed for timeout, append the timeout notice to stderr
+    # so it appears in the stored result, not only in the WebSocket stream.
+    if timed_out:
+        stderr_str = (f"⏱ Killed: exceeded {timeout}s timeout\n" + stderr_str).strip()
     if stderr_str:
         emit_log(job_id, {"type": "stderr", "data": stderr_str})
 
@@ -431,17 +461,35 @@ def _save_and_notify(job, result):
     conn.close()
 
     try:
-        from services.notifier import notify
+        from services.notifier import notify_user
 
-        if new_status == "failed" and job.get("notify_on_fail"):
-            notify(
-                f"❌ Job Failed: *{job['name']}*\n`{job.get('command') or job.get('http_url') or job.get('ssh_host')}`\n\n{result['stderr'][:300]}"
-            )
-        elif (
-            new_status == "success"
-            and prev_status == "failed"
-            and job.get("notify_on_recover")
-        ):
-            notify(f"✅ Job Recovered: *{job['name']}* is working again")
+        should_notify = (
+            (new_status == "failed" and job.get("notify_on_fail"))
+            or (new_status == "success" and prev_status == "failed" and job.get("notify_on_recover"))
+        )
+
+        if should_notify:
+            # Look up the job owner's notification contact details
+            owner = None
+            if job.get("user_id"):
+                nc = get_connection()
+                row = nc.execute(
+                    "SELECT email, telegram_chat_id FROM users WHERE id=?",
+                    (job["user_id"],),
+                ).fetchone()
+                nc.close()
+                owner = dict(row) if row else None
+
+            if new_status == "failed" and job.get("notify_on_fail"):
+                target = job.get("command") or job.get("http_url") or job.get("ssh_host") or ""
+                notify_user(
+                    f"❌ Job Failed: *{job['name']}*\n`{target}`\n\n{result['stderr'][:300]}",
+                    owner,
+                )
+            elif new_status == "success" and prev_status == "failed" and job.get("notify_on_recover"):
+                notify_user(
+                    f"✅ Job Recovered: *{job['name']}* is working again",
+                    owner,
+                )
     except Exception as e:
-        print(f"Notify error: {e}")
+        log.error("Failed to send failure notification for job %s: %s", job.get("id"), e)

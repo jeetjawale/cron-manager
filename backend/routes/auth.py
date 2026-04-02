@@ -263,8 +263,47 @@ def me():
             "role": user["role"],
             "permissions": ROLE_PERMISSIONS.get(user["role"], []),
             "onboarded": bool(user["onboarded"]),
+            "email": user["email"] or "",
+            "telegram_chat_id": user["telegram_chat_id"] or "",
         }
     )
+
+
+@auth_bp.route("/me/notifications", methods=["GET"])
+@jwt_required()
+def get_notification_settings():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    return jsonify({
+        "email": user["email"] or "",
+        "telegram_chat_id": user["telegram_chat_id"] or "",
+    })
+
+
+@auth_bp.route("/me/notifications", methods=["PUT"])
+@jwt_required()
+def update_notification_settings():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+
+    d = request.json or {}
+    email = d.get("email", "").strip()
+    telegram_chat_id = d.get("telegram_chat_id", "").strip()
+
+    # Basic email format check
+    if email and "@" not in email:
+        return jsonify({"error": "Invalid email address"}), 400
+
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET email=?, telegram_chat_id=? WHERE id=?",
+        (email, telegram_chat_id, user["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"email": email, "telegram_chat_id": telegram_chat_id})
 
 
 @auth_bp.route("/users", methods=["GET"])
