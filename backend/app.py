@@ -36,6 +36,7 @@ from routes.jobs import jobs_bp
 from routes.pipelines import pipelines_bp
 from routes.status import status_bp
 from routes.webhooks import webhooks_bp
+from routes.nodes import nodes_bp
 from services.executor import set_socketio
 from services.scheduler import start_scheduler
 
@@ -64,6 +65,7 @@ app.register_blueprint(backup_bp, url_prefix="/api/backup")
 app.register_blueprint(webhooks_bp, url_prefix="/api/webhooks")
 app.register_blueprint(analytics_bp, url_prefix="/api/analytics")
 app.register_blueprint(pipelines_bp, url_prefix="/api/pipelines")
+app.register_blueprint(nodes_bp, url_prefix="/api/nodes")
 
 
 @jwt.token_in_blocklist_loader
@@ -93,7 +95,7 @@ def health():
 @socketio.on("connect")
 def on_connect():
     # Verify JWT on WebSocket connect — reject unauthenticated clients.
-    # The client can pass the token as a query param (?token=...) or via
+    # The client passes the token as a query param (?token=...) or via
     # the Authorization header.
     token = flask_request.args.get("token", "")
     if not token:
@@ -104,10 +106,24 @@ def on_connect():
         log.warning("WebSocket connection rejected: no token provided")
         return False  # reject connection
     try:
-        decode_token(token)
+        payload = decode_token(token)
     except Exception:
         log.warning("WebSocket connection rejected: invalid token")
         return False  # reject connection
+
+    # FIX: also check the blocklist — a logged-out token must not open a WS.
+    # decode_token() only validates the signature; it does NOT consult the DB.
+    jti = payload.get("jti")
+    if jti:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT jti FROM token_blocklist WHERE jti=?", (jti,)
+        ).fetchone()
+        conn.close()
+        if row:
+            log.warning("WebSocket connection rejected: token has been revoked")
+            return False  # reject revoked token
+
     log.debug("WebSocket client connected")
 
 

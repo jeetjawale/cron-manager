@@ -6,7 +6,7 @@ A powerful, self-hosted cron job manager with a modern web UI, AI-powered schedu
 
 ## ✨ Features
 
-- **5 Job Types** — Shell commands, HTTP requests, SSH remote, Docker containers, Port monitoring
+- **4 Job Types** — Shell commands, HTTP requests, SSH remote, Port monitoring
 - **AI Cron Generator** — Describe your schedule in plain English, get a cron expression
 - **Live Log Streaming** — Watch job output in real-time via WebSocket
 - **Team Support** — 3 roles (Admin / Manager / User) with invite codes
@@ -31,18 +31,7 @@ A powerful, self-hosted cron job manager with a modern web UI, AI-powered schedu
 
 ## 🚀 Quick Start
 
-### Option 1 — Docker Compose (recommended)
-```bash
-git clone https://github.com/YOUR_USERNAME/cron-manager.git
-cd cron-manager
-cp .env.example .env
-# Edit .env with your settings
-docker-compose up -d
-```
 
-Open http://localhost:5173 — register your admin account.
-
-### Option 2 — Manual Setup
 
 **Requirements:** Python 3.10+, Node.js 18+
 ```bash
@@ -114,7 +103,7 @@ SMTP_TO=alerts@yourdomain.com
 - Shell command sanitization — blocks `rm -rf /`, fork bombs, reverse shells, sudo, etc.
 - Role-based access control on all API endpoints
 
-## 🐳 Production Deployment
+## 🚀 Production Deployment
 
 ### systemd (Linux)
 ```bash

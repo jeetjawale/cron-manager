@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { createJob, updateJob, generateCron, checkCommand } from "../api";
+import { createJob, updateJob, generateCron, checkCommand, getNodes } from "../api";
 
 function debounce(fn, ms) {
   let timer;
@@ -17,6 +17,7 @@ const BLANK = {
   http_method: "GET",
   http_headers: "{}",
   http_body: "",
+  node_id: "",
   ssh_host: "",
   ssh_port: 22,
   ssh_user: "",
@@ -209,6 +210,11 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState(false);
   const [tab, setTab] = useState(job?.job_type || "shell");
+  const [nodes, setNodes] = useState([]);
+
+  useEffect(() => {
+    getNodes().then(r => setNodes(r.data)).catch(console.error);
+  }, []);
 
   // ← MUST be inside the component
   const [cmdStatus, setCmdStatus] = useState({
@@ -286,12 +292,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
       alert("URL required");
       return;
     }
-    if (form.job_type === "ssh" && !form.ssh_host.trim()) {
-      alert("Host required");
-      return;
-    }
-    if (form.job_type === "docker" && !form.ssh_host.trim()) {
-      alert("Container name required");
+    if (form.job_type === "ssh" && !form.node_id && !form.ssh_host.trim()) {
+      alert("Host or Remote Node required");
       return;
     }
     if (form.job_type === "port" && !form.ssh_host.trim()) {
@@ -470,7 +472,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
               <T k="shell" label="🖥 Shell" />
               <T k="http" label="🌐 HTTP" />
               <T k="ssh" label="🔐 SSH" />
-              <T k="docker" label="🐳 Docker" />
               <T k="port" label="🔌 Port" />
             </div>
           </div>
@@ -580,38 +581,67 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
           {/* SSH */}
           {tab === "ssh" && (
             <>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 80px",
-                  gap: 10,
-                }}
-              >
-                <Field label="Host">
-                  <input
-                    className="inp mono"
-                    value={form.ssh_host}
-                    onChange={(e) => set("ssh_host", e.target.value)}
-                    placeholder="192.168.1.10"
-                  />
-                </Field>
-                <Field label="Port">
-                  <input
-                    className="inp mono"
-                    type="number"
-                    value={form.ssh_port}
-                    onChange={(e) => set("ssh_port", +e.target.value)}
-                  />
-                </Field>
-              </div>
-              <Field label="Username">
-                <input
-                  className="inp mono"
-                  value={form.ssh_user}
-                  onChange={(e) => set("ssh_user", e.target.value)}
-                  placeholder="ubuntu"
-                />
+              <Field label="Target Node">
+                <select className="inp" value={form.node_id || ""} onChange={e => set("node_id", e.target.value ? Number(e.target.value) : "")}>
+                   <option value="">Custom Manual Credentials...</option>
+                   {nodes.map(n => <option key={n.id} value={n.id}>{n.name} ({n.username}@{n.host})</option>)}
+                </select>
               </Field>
+
+              {!form.node_id && (
+                <>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 80px",
+                      gap: 10,
+                    }}
+                  >
+                    <Field label="Host">
+                      <input
+                        className="inp mono"
+                        value={form.ssh_host}
+                        onChange={(e) => set("ssh_host", e.target.value)}
+                        placeholder="192.168.1.10"
+                      />
+                    </Field>
+                    <Field label="Port">
+                      <input
+                        className="inp mono"
+                        type="number"
+                        value={form.ssh_port}
+                        onChange={(e) => set("ssh_port", +e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Username">
+                    <input
+                      className="inp mono"
+                      value={form.ssh_user}
+                      onChange={(e) => set("ssh_user", e.target.value)}
+                      placeholder="ubuntu"
+                    />
+                  </Field>
+                  <Field label="SSH Key Path">
+                    <input
+                      className="inp mono"
+                      value={form.ssh_key_path}
+                      onChange={(e) => set("ssh_key_path", e.target.value)}
+                      placeholder="/home/jeet/.ssh/id_rsa"
+                    />
+                  </Field>
+                  <Field label="Password (if no key)">
+                    <input
+                      className="inp"
+                      type="password"
+                      value={form.ssh_password}
+                      onChange={(e) => set("ssh_password", e.target.value)}
+                      placeholder="••••••••"
+                    />
+                  </Field>
+                </>
+              )}
+
               <Field label="Command">
                 <input
                   className="inp mono"
@@ -620,65 +650,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                   placeholder="uptime && df -h"
                 />
               </Field>
-              <Field label="SSH Key Path">
-                <input
-                  className="inp mono"
-                  value={form.ssh_key_path}
-                  onChange={(e) => set("ssh_key_path", e.target.value)}
-                  placeholder="/home/jeet/.ssh/id_rsa"
-                />
-              </Field>
-              <Field label="Password (if no key)">
-                <input
-                  className="inp"
-                  type="password"
-                  value={form.ssh_password}
-                  onChange={(e) => set("ssh_password", e.target.value)}
-                  placeholder="••••••••"
-                />
-              </Field>
-            </>
-          )}
-
-          {/* Docker */}
-          {tab === "docker" && (
-            <>
-              <Field label="Container Name or ID">
-                <input
-                  className="inp mono"
-                  value={form.ssh_host}
-                  onChange={(e) => set("ssh_host", e.target.value)}
-                  placeholder="my-container or abc123def"
-                />
-              </Field>
-              <Field label="Command to run inside container">
-                <input
-                  className="inp mono"
-                  value={form.command}
-                  onChange={(e) => set("command", e.target.value)}
-                  placeholder="python manage.py migrate"
-                />
-              </Field>
-              <div
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: "var(--r-md)",
-                  background: "rgba(91,95,199,.07)",
-                  border: "1px solid rgba(91,95,199,.2)",
-                  fontSize: 12,
-                  color: "var(--t2)",
-                }}
-              >
-                Runs:{" "}
-                <code
-                  style={{
-                    fontFamily: "'JetBrains Mono',monospace",
-                    color: "var(--accent-lt)",
-                  }}
-                >
-                  docker exec &lt;container&gt; &lt;command&gt;
-                </code>
-              </div>
             </>
           )}
 

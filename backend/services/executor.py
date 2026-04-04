@@ -36,6 +36,82 @@ def decrypt_field(value):
         return value
 
 
+def encrypt_field(value):
+    """Encrypt a sensitive string before storing it in the database.
+
+    Mirrors decrypt_field(). If FIELD_ENCRYPT_KEY is not set the value is
+    returned unchanged so existing deployments keep working without the key.
+    """
+    f = _get_fernet()
+    if not f or not value:
+        return value
+    try:
+        return f.encrypt(value.encode()).decode()
+    except Exception:
+        return value
+
+
+# ── Active process registry ───────────────────────────────────────────────
+# Maps job_id (int) -> subprocess.Popen so cancel_job() can SIGKILL the
+# process on demand. Non-shell jobs (http, ssh, docker, port) are not
+# registered because they don't expose a local subprocess PID.
+import threading as _thr
+_ACTIVE_PROCS: dict = {}
+_ACTIVE_LOCK = _thr.Lock()
+_RUNNING_JOBS: set = set()
+_RUNNING_LOCK = _thr.Lock()
+
+
+def _register_proc(job_id: int, proc) -> None:
+    with _ACTIVE_LOCK:
+        _ACTIVE_PROCS[job_id] = proc
+
+
+def _deregister_proc(job_id: int) -> None:
+    with _ACTIVE_LOCK:
+        _ACTIVE_PROCS.pop(job_id, None)
+
+
+def is_job_running(job_id: int) -> bool:
+    """Return True if this job currently has an active execution."""
+    with _RUNNING_LOCK:
+        return job_id in _RUNNING_JOBS
+
+
+def _mark_running(job_id: int) -> bool:
+    """Mark job as running. Returns False if already running (skip duplicate)."""
+    with _RUNNING_LOCK:
+        if job_id in _RUNNING_JOBS:
+            return False
+        _RUNNING_JOBS.add(job_id)
+        return True
+
+
+def _mark_done(job_id: int) -> None:
+    with _RUNNING_LOCK:
+        _RUNNING_JOBS.discard(job_id)
+
+
+def cancel_job(job_id: int) -> tuple:
+    """Kill the subprocess running for job_id.
+
+    Returns (True, "") on success, (False, reason) if not cancellable.
+    """
+    with _ACTIVE_LOCK:
+        proc = _ACTIVE_PROCS.get(job_id)
+    if proc is None:
+        return False, "Job is not currently running"
+    try:
+        import os as _os, signal as _sig
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    return True, ""
+
+
 socketio = None
 
 
@@ -51,37 +127,55 @@ def emit_log(job_id, data):
 
 def run_job(job, triggered_by="scheduler"):
     job_data = job if isinstance(job, dict) else dict(job)
-    job_type = job_data.get("job_type", "shell")
-    retry_count = int(job_data.get("retry_count") or 0)
-    retry_delay = int(job_data.get("retry_delay") or 60)
+    job_id = job_data["id"]
 
-    runners = {
-        "http": _run_http,
-        "ssh": _run_ssh,
-        "docker": _run_docker,
-        "port": _run_port,
-    }
-    runner = runners.get(job_type, _run_shell)
+    if not _mark_running(job_id):
+        log.info("Skipping duplicate concurrent run for job %s", job_id)
+        return {
+            "job_id": job_id,
+            "started_at": datetime.now().isoformat(),
+            "ended_at": datetime.now().isoformat(),
+            "exit_code": -3,
+            "stdout": "",
+            "stderr": "Skipped duplicate concurrent run",
+            "cpu_used": 0,
+            "mem_used": 0,
+            "triggered_by": triggered_by,
+        }
 
-    emit_log(job_data["id"], {"type": "start", "triggered_by": triggered_by})
-    result = runner(job_data, triggered_by)
+    try:
+        job_type = job_data.get("job_type", "shell")
+        retry_count = int(job_data.get("retry_count") or 0)
+        retry_delay = int(job_data.get("retry_delay") or 60)
 
-    for attempt in range(retry_count):
-        if result["exit_code"] == 0:
-            break
-        emit_log(
-            job_data["id"],
-            {
-                "type": "stdout",
-                "data": f"\n⟳ Retry {attempt + 1}/{retry_count} — waiting {retry_delay}s...\n",
-            },
-        )
-        time.sleep(retry_delay)
-        retry_label = f"retry-{attempt + 1}"
-        emit_log(job_data["id"], {"type": "start", "triggered_by": retry_label})
-        result = runner(job_data, retry_label)
+        runners = {
+            "http": _run_http,
+            "ssh": _run_ssh,
+            "port": _run_port,
+        }
+        runner = runners.get(job_type, _run_shell)
 
-    return result
+        emit_log(job_id, {"type": "start", "triggered_by": triggered_by})
+        result = runner(job_data, triggered_by)
+
+        for attempt in range(retry_count):
+            if result["exit_code"] == 0:
+                break
+            emit_log(
+                job_id,
+                {
+                    "type": "stdout",
+                    "data": f"\n⟳ Retry {attempt + 1}/{retry_count} — waiting {retry_delay}s...\n",
+                },
+            )
+            time.sleep(retry_delay)
+            retry_label = f"retry-{attempt + 1}"
+            emit_log(job_id, {"type": "start", "triggered_by": retry_label})
+            result = runner(job_data, retry_label)
+
+        return result
+    finally:
+        _mark_done(job_id)
 
 
 def _run_shell(job, triggered_by):
@@ -132,6 +226,7 @@ def _run_shell(job, triggered_by):
             command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=env, start_new_session=True  # needed for process-group kill on timeout
         )
+        _register_proc(job_id, proc)  # allow cancel_job() to SIGKILL this proc
         import select as _select, time as _time_mod
         _start = _time_mod.time()
 
@@ -191,6 +286,8 @@ def _run_shell(job, triggered_by):
 
     except Exception as e:
         remaining, stderr, exit_code = "", str(e).encode(), -1
+    finally:
+        _deregister_proc(job_id)  # always clean up, even on exception or cancel
 
     stderr_str = (
         stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
@@ -285,6 +382,19 @@ def _run_ssh(job, triggered_by):
         key_path = job.get("ssh_key_path", "")
         password = decrypt_field(job.get("ssh_password", ""))
 
+        node_id = job.get("node_id")
+        if node_id:
+            conn = get_connection()
+            node = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+            conn.close()
+            if node:
+                node = dict(node)
+                connect_args["hostname"] = node.get("host", "")
+                connect_args["port"] = int(node.get("port") or 22)
+                connect_args["username"] = node.get("username", "")
+                key_path = node.get("ssh_key_path", "")
+                password = decrypt_field(node.get("password", ""))
+
         if key_path:
             connect_args["key_filename"] = key_path
         elif password:
@@ -343,52 +453,6 @@ def _run_ssh(job, triggered_by):
     _save_and_notify(job, result)
     return result
 
-
-def _run_docker(job, triggered_by):
-    job_id = job["id"]
-    container = job.get("docker_container") or job.get("ssh_host", "")
-    command = job.get("command", "")
-    started_at = datetime.now().isoformat()
-    full_cmd = f"docker exec {container} {command}"
-
-    emit_log(job_id, {"type": "stdout", "data": f"→ {full_cmd}\n"})
-
-    proc = None
-    try:
-        proc = subprocess.Popen(
-            full_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        stdout, stderr = proc.communicate(
-            timeout=int(job.get("timeout_seconds") or 60) or 60
-        )
-        exit_code = proc.returncode
-        stdout_str = stdout.decode(errors="replace")
-        stderr_str = stderr.decode(errors="replace")
-    except subprocess.TimeoutExpired:
-        if proc:
-            proc.kill()
-        exit_code, stdout_str, stderr_str = 1, "", "Timed out"
-    except Exception as e:
-        exit_code, stdout_str, stderr_str = 1, "", str(e)
-
-    emit_log(job_id, {"type": "stdout", "data": stdout_str})
-    if stderr_str:
-        emit_log(job_id, {"type": "stderr", "data": stderr_str})
-
-    result = {
-        "job_id": job_id,
-        "started_at": started_at,
-        "ended_at": datetime.now().isoformat(),
-        "exit_code": exit_code,
-        "stdout": stdout_str,
-        "stderr": stderr_str,
-        "cpu_used": 0,
-        "mem_used": 0,
-        "triggered_by": triggered_by,
-    }
-    emit_log(job_id, {"type": "done", "exit_code": exit_code})
-    _save_and_notify(job, result)
-    return result
 
 
 def _run_port(job, triggered_by):

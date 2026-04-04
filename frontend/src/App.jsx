@@ -14,6 +14,7 @@ import TimelinePage from "./pages/TimelinePage";
 import BackupPage from "./pages/BackupPage";
 import LoginPage from "./pages/LoginPage";
 import PipelinesPage from "./pages/PipelinesPage";
+import NodesPage from "./pages/NodesPage";
 import UsersPage from "./pages/UsersPage";
 import OnboardingPage from "./pages/OnboardingPage";
 import AccountPage from "./pages/AccountPage";
@@ -30,6 +31,7 @@ const NAV = [
     d: "M12 2a10 10 0 1 1 0 20A10 10 0 0 1 12 2zM12 6v6l4 2",
   },
   { to: "/pipelines", label: "Pipelines", d: "M5 12h14M12 5l7 7-7 7" },
+  { to: "/nodes", label: "Nodes", d: "M2 6h4v4H2z M18 6h4v4h-4z M10 14h4v4h-4z M4 10v4h6 M20 10v4h-6 M12 14v-4" },
   {
     to: "/timeline",
     label: "Timeline",
@@ -332,6 +334,7 @@ function Layout() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/pipelines" element={<PipelinesPage />} />
+          <Route path="/nodes" element={<NodesPage />} />
           <Route path="/timeline" element={<TimelinePage />} />
           <Route path="/executions" element={<ExecutionsPage />} />
           <Route path="/backup" element={<BackupPage />} />

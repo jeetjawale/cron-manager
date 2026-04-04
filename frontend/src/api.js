@@ -26,6 +26,13 @@ api.interceptors.response.use(
   },
 );
 
+// Nodes
+export const getNodes = () => api.get("/nodes/");
+export const createNode = (d) => api.post("/nodes/", d);
+export const updateNode = (id, d) => api.put(`/nodes/${id}`, d);
+export const deleteNode = (id) => api.delete(`/nodes/${id}`);
+export const testNode = (id) => api.post(`/nodes/${id}/test`);
+
 // Auth
 export const loginUser = (d) => api.post("/auth/login", d);
 export const registerUser = (d) => api.post("/auth/register", d);
@@ -40,7 +47,7 @@ export const createJob = (d) => api.post("/jobs/", d);
 export const updateJob = (id, d) => api.put(`/jobs/${id}`, d);
 export const deleteJob = (id) => api.delete(`/jobs/${id}`);
 export const toggleJob = (id) => api.post(`/jobs/${id}/toggle`);
-export const runJobNow = (id) => api.post(`/jobs/${id}/run`);
+export const runJobNow = (id, params = {}) => api.post(`/jobs/${id}/run`, null, { params });
 export const getAllTags = () => api.get("/jobs/tags");
 export const bulkAction = (action, ids) =>
   api.post("/jobs/bulk", { action, ids });

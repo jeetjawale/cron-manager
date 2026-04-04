@@ -80,7 +80,7 @@ const ROLE_CONTENT = {
       {
         icon: "➕",
         title: "Create jobs",
-        desc: "Create shell, HTTP, SSH, Docker and port monitor jobs",
+        desc: "Create shell, HTTP, SSH, and port monitor jobs",
       },
       {
         icon: "🔗",
@@ -113,7 +113,7 @@ const ROLE_CONTENT = {
       {
         icon: "➕",
         title: "Create your own jobs",
-        desc: "Shell commands, HTTP requests, SSH, Docker, Port monitoring",
+        desc: "Shell commands, HTTP requests, SSH, Port monitoring",
       },
       {
         icon: "⏱",
@@ -246,10 +246,10 @@ export default function OnboardingPage() {
         notify_on_recover: 0,
       });
       jobId = r.data.id;
-      const run = await runJobNow(jobId);
+      const run = await runJobNow(jobId, { wait: 1 });
       setTestResult({
         ok: run.data.exit_code === 0,
-        output: run.data.stdout || run.data.stderr,
+        output: run.data.stdout || run.data.stderr || "(no output)",
       });
       setTested(true);
     } catch (e) {

@@ -152,18 +152,22 @@ export default function JobsPage() {
       ? "b-accent"
       : t === "ssh"
         ? "b-amber"
-        : t === "docker"
-          ? "b-accent"
-          : t === "port"
-            ? "b-green"
-            : "b-gray";
+        : t === "port"
+          ? "b-green"
+          : "b-gray";
 
   const jobTypeSubtitle = (job) => {
     if (job.job_type === "http") return `${job.http_method} ${job.http_url}`;
-    if (job.job_type === "ssh") return `${job.ssh_user}@${job.ssh_host}`;
-    if (job.job_type === "docker")
-      return `docker exec ${job.ssh_host} ${job.command}`;
-    if (job.job_type === "port") return `${job.ssh_host}:${job.ssh_port}`;
+    if (job.job_type === "ssh") {
+      // Job created via node picker: ssh_host/ssh_user are blank, use node_name instead
+      if (job.node_name) return `🖥 ${job.node_name}`;
+      if (job.ssh_user || job.ssh_host) return `${job.ssh_user}@${job.ssh_host}`;
+      return "SSH Job";
+    }
+    if (job.job_type === "port") {
+      if (job.node_name) return `🖥 ${job.node_name}:${job.ssh_port}`;
+      return `${job.ssh_host}:${job.ssh_port}`;
+    }
     return job.command;
   };
 

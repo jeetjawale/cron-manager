@@ -7,8 +7,23 @@ from models.database import get_connection
 from services.auth_helpers import get_user_by_username
 from services.sanitizer import sanitize_command
 from services.scheduler import schedule_job, unschedule_job
+from services.executor import encrypt_field, cancel_job, is_job_running
 
 jobs_bp = Blueprint("jobs", __name__)
+
+
+def _validate_cron(expr: str):
+    """Return (True, None) if expr is a valid 5-field cron; (False, msg) otherwise."""
+    parts = (expr or "").strip().split()
+    if len(parts) != 5:
+        return False, "Cron expression must have exactly 5 fields (minute hour day month weekday)"
+    try:
+        from apscheduler.triggers.cron import CronTrigger
+        CronTrigger(minute=parts[0], hour=parts[1], day=parts[2],
+                    month=parts[3], day_of_week=parts[4])
+        return True, None
+    except Exception as e:
+        return False, str(e)
 
 
 def _row(row):
@@ -26,6 +41,7 @@ def _payload(d):
         "name": d.get("name", ""),
         "command": d.get("command", ""),
         "job_type": d.get("job_type", "shell"),
+        "node_id": d.get("node_id") or None,
         "http_url": d.get("http_url", ""),
         "http_method": d.get("http_method", "GET"),
         "http_headers": d.get("http_headers", "{}"),
@@ -33,9 +49,11 @@ def _payload(d):
         "ssh_host": d.get("ssh_host", ""),
         "ssh_port": d.get("ssh_port", 22),
         "ssh_user": d.get("ssh_user", ""),
-        "ssh_password": d.get("ssh_password", ""),
+        # Encrypt at rest — decrypt_field() in executor.py reverses this at run-time.
+        # If FIELD_ENCRYPT_KEY is unset, encrypt_field() is a no-op and the value
+        # is stored as plaintext (unchanged behaviour for existing deployments).
+        "ssh_password": encrypt_field(d.get("ssh_password", "")),
         "ssh_key_path": d.get("ssh_key_path", ""),
-        "docker_container": d.get("docker_container", ""),
         "cron_expr": d.get("cron_expr", ""),
         "enabled": d.get("enabled", 1),
         "depends_on": d.get("depends_on") or None,
@@ -116,18 +134,22 @@ def create_job():
     if not p["cron_expr"].strip():
         return jsonify({"error": "cron_expr is required"}), 400
 
+    ok, err = _validate_cron(p["cron_expr"])
+    if not ok:
+        return jsonify({"error": f"Invalid cron expression: {err}"}), 400
+
     p["user_id"] = user["id"]
     conn = get_connection()
     cur = conn.execute(
         """
         INSERT INTO jobs
-        (user_id,name,command,job_type,http_url,http_method,http_headers,http_body,
-         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,docker_container,
+        (user_id,node_id,name,command,job_type,http_url,http_method,http_headers,http_body,
+         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
          cron_expr,enabled,depends_on,retry_count,retry_delay,
          timeout_seconds,env_vars,tags,notify_on_fail,notify_on_recover)
         VALUES
-        (:user_id,:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
-         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,:docker_container,
+        (:user_id,:node_id,:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
+         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
          :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
          :timeout_seconds,:env_vars,:tags,:notify_on_fail,:notify_on_recover)
     """,
@@ -168,13 +190,18 @@ def update_job(jid):
             conn.close()
             return jsonify({"error": f"Command blocked: {reason}"}), 400
 
+    if p["cron_expr"].strip():
+        ok, err = _validate_cron(p["cron_expr"])
+        if not ok:
+            conn.close()
+            return jsonify({"error": f"Invalid cron expression: {err}"}), 400
+
     conn.execute(
         """
-        UPDATE jobs SET name=:name,command=:command,job_type=:job_type,
+        UPDATE jobs SET node_id=:node_id,name=:name,command=:command,job_type=:job_type,
         http_url=:http_url,http_method=:http_method,http_headers=:http_headers,
         http_body=:http_body,ssh_host=:ssh_host,ssh_port=:ssh_port,
         ssh_user=:ssh_user,ssh_password=:ssh_password,ssh_key_path=:ssh_key_path,
-        docker_container=:docker_container,
         cron_expr=:cron_expr,enabled=:enabled,depends_on=:depends_on,
         retry_count=:retry_count,retry_delay=:retry_delay,
         timeout_seconds=:timeout_seconds,env_vars=:env_vars,tags=:tags,
@@ -267,11 +294,41 @@ def run_now(jid):
 
     from services.executor import run_job
 
+    # ?wait=1 runs synchronously and returns the full result (used by onboarding test).
+    # Default is async (fire-and-forget) to avoid blocking the request for long jobs.
+    if request.args.get("wait") == "1":
+        result = run_job(job, triggered_by="manual")
+        return jsonify(result)
+
     def _execute():
         run_job(job, triggered_by="manual")
 
     threading.Thread(target=_execute, daemon=True).start()
     return jsonify({"status": "started", "job_id": jid})
+
+
+@jobs_bp.route("/<int:jid>/cancel", methods=["POST"])
+@jwt_required()
+def cancel_job_route(jid):
+    username = get_jwt_identity()
+    user = get_user_by_username(username)
+    conn = get_connection()
+    job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
+    conn.close()
+    if not job:
+        return jsonify({"error": "Not found"}), 404
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    if not _can_modify(user, job):
+        return jsonify({"error": "Permission denied"}), 403
+
+    if not is_job_running(jid):
+        return jsonify({"error": "Job is not currently running"}), 409
+
+    killed, msg = cancel_job(jid)
+    if killed:
+        return jsonify({"status": "cancelled", "job_id": jid})
+    return jsonify({"error": msg or "Could not cancel job (may have already finished)"}), 409
 
 
 @jobs_bp.route("/bulk", methods=["POST"])

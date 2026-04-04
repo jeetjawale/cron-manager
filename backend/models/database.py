@@ -98,6 +98,18 @@ def init_db():
             on_fail    INTEGER DEFAULT 1,
             on_success INTEGER DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS nodes (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id      INTEGER REFERENCES users(id),
+            name         TEXT NOT NULL,
+            host         TEXT NOT NULL,
+            port         INTEGER DEFAULT 22,
+            username     TEXT NOT NULL,
+            password     TEXT,
+            ssh_key_path TEXT,
+            created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
     """)
 
     migrations = [
@@ -128,6 +140,8 @@ def init_db():
         # Per-user notification contact details
         "ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''",
         "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT DEFAULT ''",
+        "CREATE TABLE IF NOT EXISTS nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id), name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER DEFAULT 22, username TEXT NOT NULL, password TEXT, ssh_key_path TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+        "ALTER TABLE jobs ADD COLUMN node_id INTEGER REFERENCES nodes(id)",
     ]
     for m in migrations:
         try:
