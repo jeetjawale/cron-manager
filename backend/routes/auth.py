@@ -7,11 +7,37 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import (
     create_access_token,
     get_jwt,
-    get_jwt_identity,
-    jwt_required,
+    verify_jwt_in_request,
 )
 from models.database import get_connection
+from services.audit import record_audit_event
+from services.auth_helpers import (
+    ROLE_PERMISSIONS,
+    auth_required,
+    get_current_user_from_jwt,
+    get_request_user,
+    get_user_by_username,
+    request_has_permission,
+)
+from services.auth_tokens import (
+    issue_refresh_token,
+    revoke_refresh_token,
+    rotate_refresh_token,
+)
 from services.sample_jobs import seed_sample_jobs
+from services.security import (
+    consume_invite,
+    consume_password_reset_token,
+    create_api_key,
+    create_invite,
+    issue_password_reset_token,
+    list_api_keys,
+    list_invites,
+    mark_invite_redeemed,
+    revoke_api_key,
+    revoke_invite,
+    validate_password,
+)
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -31,9 +57,7 @@ def _get_ip():
 def _check_rate_limit(ip):
     now = time.time()
     conn = get_connection()
-    row = conn.execute(
-        "SELECT timestamps FROM login_attempts WHERE ip=?", (ip,)
-    ).fetchone()
+    row = conn.execute("SELECT timestamps FROM login_attempts WHERE ip=?", (ip,)).fetchone()
     conn.close()
     attempts = json.loads(row["timestamps"]) if row else []
     attempts = [t for t in attempts if now - t < LOCKOUT_SECS]
@@ -46,13 +70,14 @@ def _check_rate_limit(ip):
 def _record_attempt(ip):
     now = time.time()
     conn = get_connection()
-    row = conn.execute(
-        "SELECT timestamps FROM login_attempts WHERE ip=?", (ip,)
-    ).fetchone()
+    row = conn.execute("SELECT timestamps FROM login_attempts WHERE ip=?", (ip,)).fetchone()
     attempts = json.loads(row["timestamps"]) if row else []
     attempts = [t for t in attempts if now - t < LOCKOUT_SECS] + [now]
     conn.execute(
-        "INSERT OR REPLACE INTO login_attempts (ip, timestamps) VALUES (?, ?)",
+        """
+        INSERT INTO login_attempts (ip, timestamps) VALUES (?, ?)
+        ON CONFLICT (ip) DO UPDATE SET timestamps = EXCLUDED.timestamps
+        """,
         (ip, json.dumps(attempts)),
     )
     conn.commit()
@@ -64,44 +89,6 @@ def _clear_attempts(ip):
     conn.execute("DELETE FROM login_attempts WHERE ip=?", (ip,))
     conn.commit()
     conn.close()
-
-
-ROLE_PERMISSIONS = {
-    "admin": [
-        "view_own_jobs",
-        "create_jobs",
-        "edit_jobs",
-        "delete_jobs",
-        "view_all_jobs",
-        "manage_users",
-        "view_analytics",
-        "manage_pipelines",
-        "backup_restore",
-        "manage_webhooks",
-    ],
-    "manager": [
-        "view_own_jobs",
-        "create_jobs",
-        "edit_jobs",
-        "delete_jobs",
-        "view_all_jobs",
-        "view_analytics",
-        "manage_pipelines",
-        "manage_webhooks",
-    ],
-    "user": [
-        "view_own_jobs",
-        "create_jobs",
-        "edit_jobs",
-        "delete_jobs",
-        "manage_pipelines",
-        "manage_webhooks",
-    ],
-}
-
-
-def has_permission(role, permission):
-    return permission in ROLE_PERMISSIONS.get(role, [])
 
 
 def hash_password(password):
@@ -116,16 +103,48 @@ def verify_password(stored, provided):
 
 
 def get_current_user():
+    user = get_request_user()
+    if user:
+        return user
     try:
-        username = get_jwt_identity()
-        conn = get_connection()
-        user = conn.execute(
-            "SELECT * FROM users WHERE username=?", (username,)
-        ).fetchone()
-        conn.close()
-        return dict(user) if user else None
+        return get_current_user_from_jwt()
     except Exception:
         return None
+
+
+def _make_auth_payload(user):
+    return {
+        "token": create_access_token(identity=user["username"]),
+        "username": user["username"],
+        "role": user["role"],
+        "permissions": ROLE_PERMISSIONS.get(user["role"], []),
+        "onboarded": bool(user["onboarded"]),
+    }
+
+
+def _set_refresh_cookie(response, refresh_token, expires_at):
+    response.set_cookie(
+        Config.REFRESH_TOKEN_COOKIE_NAME,
+        refresh_token,
+        max_age=max(0, expires_at - int(time.time())),
+        httponly=True,
+        secure=Config.COOKIE_SECURE,
+        samesite="Lax",
+        path="/api/auth",
+    )
+
+
+def _clear_refresh_cookie(response):
+    response.set_cookie(
+        Config.REFRESH_TOKEN_COOKIE_NAME,
+        "",
+        max_age=0,
+        expires=0,
+        httponly=True,
+        secure=Config.COOKIE_SECURE,
+        samesite="Lax",
+        path="/api/auth",
+    )
 
 
 @auth_bp.route("/register", methods=["POST"])
@@ -133,79 +152,83 @@ def register():
     ip = _get_ip()
     now = time.time()
 
-    # Rate-limit registrations
-    conn_rl = get_connection()
-    row_rl = conn_rl.execute(
+    # BUG FIX: request.json can be None if Content-Type not set
+    d = request.json or {}
+    username = d.get("username", "").strip()
+    password = d.get("password", "").strip()
+    invite_token = d.get("invite_token", "").strip()
+
+    if not username or not password:
+        return jsonify({"error": "Username and password required"}), 400
+    password_error = validate_password(password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
+    if len(username) < 3:
+        return jsonify({"error": "Username must be at least 3 characters"}), 400
+
+    conn = get_connection()
+    existing = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+    if existing:
+        conn.close()
+        return jsonify({"error": "Username already taken"}), 409
+
+    # Rate-limit completed registrations per IP. Validation failures and
+    # duplicate usernames should not consume the quota.
+    row_rl = conn.execute(
         "SELECT timestamps FROM login_attempts WHERE ip=?", (f"reg_{ip}",)
     ).fetchone()
     reg_attempts = [
         t for t in (json.loads(row_rl["timestamps"]) if row_rl else []) if now - t < 600
     ]
     if len(reg_attempts) >= 3:
-        conn_rl.close()
-        return jsonify(
-            {"error": "Too many registrations. Try again in 10 minutes."}
-        ), 429
-    conn_rl.execute(
-        "INSERT OR REPLACE INTO login_attempts (ip, timestamps) VALUES (?, ?)",
-        (f"reg_{ip}", json.dumps(reg_attempts + [now])),
-    )
-    conn_rl.commit()
-    conn_rl.close()
-
-    # BUG FIX: request.json can be None if Content-Type not set
-    d = request.json or {}
-    username = d.get("username", "").strip()
-    password = d.get("password", "").strip()
-    admin_code = d.get("admin_code", "").strip()
-
-    if not username or not password:
-        return jsonify({"error": "Username and password required"}), 400
-    if len(password) < 6:
-        return jsonify({"error": "Password must be at least 6 characters"}), 400
-    if len(username) < 3:
-        return jsonify({"error": "Username must be at least 3 characters"}), 400
-
-    conn = get_connection()
-    existing = conn.execute(
-        "SELECT id FROM users WHERE username=?", (username,)
-    ).fetchone()
-    if existing:
         conn.close()
-        return jsonify({"error": "Username already taken"}), 409
+        return jsonify({"error": "Too many registrations. Try again in 10 minutes."}), 429
 
     user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if admin_code and Config.ADMIN_CODE and admin_code == Config.ADMIN_CODE:
-        role = "admin"
-    elif user_count == 0:
+    invite = None
+    if user_count == 0:
         role = "admin"
     else:
-        role = "user"
+        invite = consume_invite(invite_token) if invite_token else None
+        if invite_token and not invite:
+            conn.close()
+            return jsonify({"error": "Invite token is invalid or expired"}), 400
+        role = invite["role"] if invite else "user"
 
     conn.execute(
         "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
         (username, hash_password(password), role),
     )
+    conn.execute(
+        """
+        INSERT INTO login_attempts (ip, timestamps) VALUES (?, ?)
+        ON CONFLICT (ip) DO UPDATE SET timestamps = EXCLUDED.timestamps
+        """,
+        (f"reg_{ip}", json.dumps(reg_attempts + [now])),
+    )
     conn.commit()
 
-    new_user = conn.execute(
-        "SELECT * FROM users WHERE username=?", (username,)
-    ).fetchone()
+    new_user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
     conn.close()
 
-    if role == "admin":
-        seed_sample_jobs(new_user["id"])
+    if invite:
+        mark_invite_redeemed(invite["id"], new_user["id"])
 
-    token = create_access_token(identity=username)
-    return jsonify(
-        {
-            "token": token,
-            "username": username,
-            "role": role,
-            "permissions": ROLE_PERMISSIONS.get(role, []),
-            "onboarded": False,
-        }
-    ), 201
+    seed_sample_jobs(new_user["id"])
+
+    refresh_token, refresh_expires_at = issue_refresh_token(new_user["id"])
+    response = jsonify(_make_auth_payload(dict(new_user)))
+    _set_refresh_cookie(response, refresh_token, refresh_expires_at)
+    record_audit_event(
+        "user.registered",
+        "user",
+        actor=dict(new_user),
+        target_id=new_user["id"],
+        target_name=username,
+        details={"role": role, "invite_id": invite["id"] if invite else None},
+    )
+    response.status_code = 201
+    return response
 
 
 @auth_bp.route("/login", methods=["POST"])
@@ -239,20 +262,36 @@ def login():
         return jsonify({"error": "Invalid credentials"}), 401
 
     _clear_attempts(ip)
-    token = create_access_token(identity=username)
-    return jsonify(
-        {
-            "token": token,
-            "username": username,
-            "role": user["role"],
-            "permissions": ROLE_PERMISSIONS.get(user["role"], []),
-            "onboarded": bool(user["onboarded"]),
-        }
+    refresh_token, refresh_expires_at = issue_refresh_token(user["id"])
+    response = jsonify(_make_auth_payload(dict(user)))
+    _set_refresh_cookie(response, refresh_token, refresh_expires_at)
+    record_audit_event(
+        "auth.logged_in",
+        "session",
+        actor=dict(user),
+        target_name=username,
     )
+    return response
+
+
+@auth_bp.route("/refresh", methods=["POST"])
+def refresh():
+    user, refresh_token, refresh_expires_at = rotate_refresh_token(
+        request.cookies.get(Config.REFRESH_TOKEN_COOKIE_NAME, "")
+    )
+    if not user:
+        response = jsonify({"error": "Refresh token invalid or expired"})
+        _clear_refresh_cookie(response)
+        response.status_code = 401
+        return response
+
+    response = jsonify(_make_auth_payload(user))
+    _set_refresh_cookie(response, refresh_token, refresh_expires_at)
+    return response
 
 
 @auth_bp.route("/me", methods=["GET"])
-@jwt_required()
+@auth_required()
 def me():
     user = get_current_user()
     if not user:
@@ -270,19 +309,21 @@ def me():
 
 
 @auth_bp.route("/me/notifications", methods=["GET"])
-@jwt_required()
+@auth_required()
 def get_notification_settings():
     user = get_current_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
-    return jsonify({
-        "email": user["email"] or "",
-        "telegram_chat_id": user["telegram_chat_id"] or "",
-    })
+    return jsonify(
+        {
+            "email": user["email"] or "",
+            "telegram_chat_id": user["telegram_chat_id"] or "",
+        }
+    )
 
 
 @auth_bp.route("/me/notifications", methods=["PUT"])
-@jwt_required()
+@auth_required()
 def update_notification_settings():
     user = get_current_user()
     if not user:
@@ -303,14 +344,25 @@ def update_notification_settings():
     )
     conn.commit()
     conn.close()
+    record_audit_event(
+        "user.notification_settings_updated",
+        "user",
+        actor=user,
+        target_id=user["id"],
+        target_name=user["username"],
+        details={
+            "email_configured": bool(email),
+            "telegram_configured": bool(telegram_chat_id),
+        },
+    )
     return jsonify({"email": email, "telegram_chat_id": telegram_chat_id})
 
 
 @auth_bp.route("/users", methods=["GET"])
-@jwt_required()
+@auth_required()
 def list_users():
     user = get_current_user()
-    if not user or not has_permission(user["role"], "manage_users"):
+    if not user or not request_has_permission(user, "manage_users"):
         return jsonify({"error": "Permission denied"}), 403
     conn = get_connection()
     users = conn.execute(
@@ -321,10 +373,10 @@ def list_users():
 
 
 @auth_bp.route("/users/<int:uid>/role", methods=["PUT"])
-@jwt_required()
+@auth_required()
 def update_role(uid):
     user = get_current_user()
-    if not user or not has_permission(user["role"], "manage_users"):
+    if not user or not request_has_permission(user, "manage_users"):
         return jsonify({"error": "Permission denied"}), 403
 
     # BUG FIX: request.json can be None
@@ -344,14 +396,22 @@ def update_role(uid):
     conn.execute("UPDATE users SET role=? WHERE id=?", (new_role, uid))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "user.role_updated",
+        "user",
+        actor=user,
+        target_id=uid,
+        target_name=target["username"],
+        details={"from": target["role"], "to": new_role},
+    )
     return jsonify({"id": uid, "role": new_role})
 
 
 @auth_bp.route("/users/<int:uid>", methods=["DELETE"])
-@jwt_required()
+@auth_required()
 def delete_user(uid):
     user = get_current_user()
-    if not user or not has_permission(user["role"], "manage_users"):
+    if not user or not request_has_permission(user, "manage_users"):
         return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
@@ -363,12 +423,42 @@ def delete_user(uid):
         conn.close()
         return jsonify({"error": "Can't delete yourself"}), 400
 
-    # BUG FIX: orphaned jobs left behind — reassign to NULL (or you could cascade delete)
-    conn.execute("UPDATE jobs SET user_id=NULL WHERE user_id=?", (uid,))
-    conn.execute("UPDATE pipelines SET user_id=NULL WHERE user_id=?", (uid,))
+    transferred_jobs = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE user_id=?",
+        (uid,),
+    ).fetchone()[0]
+    transferred_pipelines = conn.execute(
+        "SELECT COUNT(*) FROM pipelines WHERE user_id=?",
+        (uid,),
+    ).fetchone()[0]
+    transferred_nodes = conn.execute(
+        "SELECT COUNT(*) FROM nodes WHERE user_id=?",
+        (uid,),
+    ).fetchone()[0]
+
+    # Preserve owned resources under the deleting admin instead of leaving orphaned records.
+    conn.execute("UPDATE jobs SET user_id=? WHERE user_id=?", (user["id"], uid))
+    conn.execute("UPDATE pipelines SET user_id=? WHERE user_id=?", (user["id"], uid))
+    conn.execute("UPDATE nodes SET user_id=? WHERE user_id=?", (user["id"], uid))
+    conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (uid,))
     conn.execute("DELETE FROM users WHERE id=?", (uid,))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "user.deleted",
+        "user",
+        actor=user,
+        target_id=uid,
+        target_name=target["username"],
+        details={
+            "role": target["role"],
+            "transferred_jobs": transferred_jobs,
+            "transferred_pipelines": transferred_pipelines,
+            "transferred_nodes": transferred_nodes,
+            "transferred_to_user_id": user["id"],
+            "transferred_to_username": user["username"],
+        },
+    )
     return jsonify({"message": "deleted"})
 
 
@@ -378,7 +468,7 @@ def get_permissions():
 
 
 @auth_bp.route("/onboarding/complete", methods=["POST"])
-@jwt_required()
+@auth_required()
 def complete_onboarding():
     user = get_current_user()
     if not user:
@@ -387,32 +477,336 @@ def complete_onboarding():
     conn.execute("UPDATE users SET onboarded=1 WHERE id=?", (user["id"],))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "user.onboarding_completed",
+        "user",
+        actor=user,
+        target_id=user["id"],
+        target_name=user["username"],
+    )
     return jsonify({"onboarded": True})
 
 
 @auth_bp.route("/logout", methods=["POST"])
-@jwt_required()
 def logout():
-    jti = get_jwt()["jti"]
-    exp = get_jwt()["exp"]
-    conn = get_connection()
-    conn.execute(
-        "INSERT OR IGNORE INTO token_blocklist (jti, expires_at) VALUES (?, ?)",
-        (jti, exp),
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"message": "Logged out"})
+    actor = None
+    try:
+        verify_jwt_in_request(optional=True)
+        actor = get_current_user()
+        jwt_payload = get_jwt()
+        if jwt_payload and jwt_payload.get("jti") and jwt_payload.get("exp"):
+            conn = get_connection()
+            conn.execute(
+                """
+                INSERT INTO token_blocklist (jti, expires_at) VALUES (?, ?)
+                ON CONFLICT (jti) DO NOTHING
+                """,
+                (jwt_payload["jti"], jwt_payload["exp"]),
+            )
+            conn.commit()
+            conn.close()
+    except Exception:
+        actor = None
+
+    revoke_refresh_token(request.cookies.get(Config.REFRESH_TOKEN_COOKIE_NAME, ""))
+    response = jsonify({"message": "Logged out"})
+    _clear_refresh_cookie(response)
+    if actor:
+        record_audit_event(
+            "auth.logged_out",
+            "session",
+            actor=actor,
+            target_name=actor["username"],
+        )
+    return response
 
 
 @auth_bp.route("/onboarding/reset/<int:uid>", methods=["POST"])
-@jwt_required()
+@auth_required()
 def reset_onboarding(uid):
     user = get_current_user()
-    if not user or not has_permission(user["role"], "manage_users"):
+    if not user or not request_has_permission(user, "manage_users"):
         return jsonify({"error": "Permission denied"}), 403
     conn = get_connection()
     conn.execute("UPDATE users SET onboarded=0 WHERE id=?", (uid,))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "user.onboarding_reset",
+        "user",
+        actor=user,
+        target_id=uid,
+    )
     return jsonify({"onboarded": False})
+
+
+@auth_bp.route("/invites", methods=["GET"])
+@auth_required()
+def get_invites():
+    user = get_current_user()
+    if not user or not request_has_permission(user, "manage_users"):
+        return jsonify({"error": "Permission denied"}), 403
+    return jsonify(list_invites())
+
+
+@auth_bp.route("/invites", methods=["POST"])
+@auth_required()
+def create_invite_route():
+    user = get_current_user()
+    if not user or not request_has_permission(user, "manage_users"):
+        return jsonify({"error": "Permission denied"}), 403
+
+    data = request.json or {}
+    role = (data.get("role") or "user").strip()
+    if role not in ("admin", "manager", "user"):
+        return jsonify({"error": "Invalid role"}), 400
+    token, invite = create_invite(
+        role=role,
+        created_by_user_id=user["id"],
+        email=(data.get("email") or "").strip(),
+        note=(data.get("note") or "").strip(),
+        expires_hours=data.get("expires_hours", 72),
+    )
+    record_audit_event(
+        "invite.created",
+        "invite",
+        actor=user,
+        target_id=invite["id"],
+        target_name=role,
+        details={"role": role, "expires_at": invite["expires_at"]},
+    )
+    return jsonify({**invite, "token": token}), 201
+
+
+@auth_bp.route("/invites/<int:invite_id>", methods=["DELETE"])
+@auth_required()
+def revoke_invite_route(invite_id):
+    user = get_current_user()
+    if not user or not request_has_permission(user, "manage_users"):
+        return jsonify({"error": "Permission denied"}), 403
+    invite = revoke_invite(invite_id)
+    if not invite:
+        return jsonify({"error": "Invite not found"}), 404
+    record_audit_event(
+        "invite.revoked",
+        "invite",
+        actor=user,
+        target_id=invite_id,
+        target_name=invite.get("role"),
+    )
+    return jsonify({"message": "revoked"})
+
+
+@auth_bp.route("/api-keys", methods=["GET"])
+@auth_required()
+def get_api_keys():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    return jsonify(list_api_keys(user["id"]))
+
+
+@auth_bp.route("/api-keys", methods=["POST"])
+@auth_required()
+def create_api_key_route():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    data = request.json or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Name is required"}), 400
+    requested_permissions = data.get("permissions") or []
+    allowed_permissions = set(ROLE_PERMISSIONS.get(user["role"], []))
+    safe_permissions = [perm for perm in requested_permissions if perm in allowed_permissions]
+    raw_key, row = create_api_key(
+        user_id=user["id"],
+        name=name,
+        permissions=safe_permissions,
+        expires_days=data.get("expires_days"),
+    )
+    try:
+        row["permissions"] = json.loads(row.get("permissions") or "[]")
+    except Exception:
+        row["permissions"] = []
+    record_audit_event(
+        "api_key.created",
+        "api_key",
+        actor=user,
+        target_id=row["id"],
+        target_name=name,
+        details={"permissions": safe_permissions},
+    )
+    return jsonify({"api_key": raw_key, "meta": row}), 201
+
+
+@auth_bp.route("/api-keys/<int:key_id>", methods=["DELETE"])
+@auth_required()
+def revoke_api_key_route(key_id):
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    row = revoke_api_key(key_id, user_id=user["id"])
+    if not row:
+        return jsonify({"error": "API key not found"}), 404
+    record_audit_event(
+        "api_key.revoked",
+        "api_key",
+        actor=user,
+        target_id=key_id,
+        target_name=row.get("name"),
+    )
+    return jsonify({"message": "revoked"})
+
+
+@auth_bp.route("/sessions", methods=["GET"])
+@auth_required()
+def list_sessions():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    conn = get_connection()
+    rows = conn.execute(
+        """
+        SELECT id, created_at, last_used_at, expires_at, revoked_at
+        FROM refresh_tokens
+        WHERE user_id=?
+        ORDER BY created_at DESC, id DESC
+        """,
+        (user["id"],),
+    ).fetchall()
+    conn.close()
+    return jsonify([dict(row) for row in rows])
+
+
+@auth_bp.route("/sessions/<int:session_id>", methods=["DELETE"])
+@auth_required()
+def revoke_session(session_id):
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM refresh_tokens WHERE id=? AND user_id=?",
+        (session_id, user["id"]),
+    ).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({"error": "Session not found"}), 404
+    conn.execute(
+        "UPDATE refresh_tokens SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND revoked_at IS NULL",
+        (session_id,),
+    )
+    conn.commit()
+    conn.close()
+    record_audit_event(
+        "session.revoked",
+        "session",
+        actor=user,
+        target_id=session_id,
+        target_name=user["username"],
+    )
+    return jsonify({"message": "revoked"})
+
+
+@auth_bp.route("/password/change", methods=["POST"])
+@auth_required()
+def change_password():
+    user = get_current_user()
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    data = request.json or {}
+    current_password = (data.get("current_password") or "").strip()
+    new_password = (data.get("new_password") or "").strip()
+    if not verify_password(user["password"], current_password):
+        return jsonify({"error": "Current password is incorrect"}), 400
+    password_error = validate_password(new_password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
+
+    conn = get_connection()
+    jwt_payload = get_jwt()
+    conn.execute(
+        "UPDATE users SET password=? WHERE id=?",
+        (hash_password(new_password), user["id"]),
+    )
+    conn.execute("DELETE FROM refresh_tokens WHERE user_id=?", (user["id"],))
+    if jwt_payload and jwt_payload.get("jti") and jwt_payload.get("exp"):
+        conn.execute(
+            """
+            INSERT INTO token_blocklist (jti, expires_at) VALUES (?, ?)
+            ON CONFLICT (jti) DO NOTHING
+            """,
+            (jwt_payload["jti"], jwt_payload["exp"]),
+        )
+    conn.commit()
+    conn.close()
+    record_audit_event(
+        "user.password_changed",
+        "user",
+        actor=user,
+        target_id=user["id"],
+        target_name=user["username"],
+    )
+    response = jsonify({"message": "Password updated", "reauth_required": True})
+    _clear_refresh_cookie(response)
+    return response
+
+
+@auth_bp.route("/password-reset/request", methods=["POST"])
+def request_password_reset():
+    data = request.json or {}
+    username = (data.get("username") or "").strip()
+    if not username:
+        return jsonify({"error": "Username is required"}), 400
+    user = get_user_by_username(username)
+    if not user:
+        return jsonify({"message": "If the account exists, a reset token has been generated"})
+    raw_token, _ = issue_password_reset_token(user["id"])
+    record_audit_event(
+        "user.password_reset_requested",
+        "user",
+        actor=user,
+        target_id=user["id"],
+        target_name=user["username"],
+    )
+    payload = {"message": "Password reset token generated"}
+    if Config.PASSWORD_RESET_DEBUG_TOKENS:
+        payload["reset_token"] = raw_token
+    return jsonify(payload)
+
+
+@auth_bp.route("/password-reset/confirm", methods=["POST"])
+def confirm_password_reset():
+    data = request.json or {}
+    raw_token = (data.get("token") or "").strip()
+    new_password = (data.get("new_password") or "").strip()
+    password_error = validate_password(new_password)
+    if password_error:
+        return jsonify({"error": password_error}), 400
+
+    token_row = consume_password_reset_token(raw_token)
+    if not token_row:
+        return jsonify({"error": "Reset token is invalid or expired"}), 400
+    conn = get_connection()
+    user_row = conn.execute("SELECT * FROM users WHERE id=?", (token_row["user_id"],)).fetchone()
+    user = dict(user_row) if user_row else None
+    conn.execute(
+        "UPDATE users SET password=? WHERE id=?",
+        (hash_password(new_password), token_row["user_id"]),
+    )
+    conn.execute(
+        "DELETE FROM refresh_tokens WHERE user_id=?",
+        (token_row["user_id"],),
+    )
+    conn.commit()
+    conn.close()
+    _clear_attempts(_get_ip())
+    record_audit_event(
+        "user.password_reset_confirmed",
+        "user",
+        actor=user,
+        target_id=token_row["user_id"],
+        target_name=user["username"] if user else None,
+    )
+    return jsonify({"message": "Password has been reset"})

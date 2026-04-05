@@ -1,12 +1,15 @@
-from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required   # BUG FIX: was missing — endpoint was unauthenticated
-import requests, json
+import json
+
+import requests
 from config import Config
+from flask import Blueprint, jsonify, request
+from services.auth_helpers import auth_required
 
 ai_bp = Blueprint("ai", __name__)
 
+
 @ai_bp.route("/cron", methods=["POST"])
-@jwt_required()   # BUG FIX: anyone could hit this and burn your Anthropic API key
+@auth_required()
 def generate_cron():
     text = (request.json or {}).get("text", "")
     if not text:
@@ -14,7 +17,9 @@ def generate_cron():
 
     # BUG FIX: no error handling — crashes if key missing or API down
     if not Config.ANTHROPIC_API_KEY:
-        return jsonify({"error": "AI cron generator not configured. Set ANTHROPIC_API_KEY in .env"}), 503
+        return jsonify(
+            {"error": "AI cron generator not configured. Set ANTHROPIC_API_KEY in .env"}
+        ), 503
 
     try:
         response = requests.post(
@@ -22,24 +27,26 @@ def generate_cron():
             headers={
                 "x-api-key": Config.ANTHROPIC_API_KEY,
                 "anthropic-version": "2023-06-01",
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
             },
             json={
                 "model": "claude-sonnet-4-20250514",
                 "max_tokens": 200,
-                "messages": [{
-                    "role": "user",
-                    "content": f"""Convert this schedule description to a cron expression.
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": f"""Convert this schedule description to a cron expression.
 Reply ONLY with valid JSON, no markdown, no extra text:
 {{"cron": "* * * * *", "explanation": "plain English explanation"}}
 
-Input: {text}"""
-                }]
+Input: {text}""",
+                    }
+                ],
             },
-            timeout=15
+            timeout=15,
         )
         response.raise_for_status()
-        raw    = response.json()["content"][0]["text"].strip()
+        raw = response.json()["content"][0]["text"].strip()
         parsed = json.loads(raw)
         return jsonify(parsed)
     except requests.exceptions.Timeout:

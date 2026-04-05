@@ -1,0 +1,117 @@
+def test_executions_query_validation(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    bad_limit = api.get("/api/executions/?limit=abc", token=token)
+    assert bad_limit.status_code == 400
+    assert "limit must be an integer" in bad_limit.json()["error"]
+
+    bad_since = api.get("/api/executions/job/999/live?since_id=abc", token=token)
+    assert bad_since.status_code == 400
+    assert "since_id must be an integer" in bad_since.json()["error"]
+
+
+def test_audit_query_validation(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    bad_limit = api.get("/api/audit/?limit=abc", token=token)
+    assert bad_limit.status_code == 400
+    assert "limit must be an integer" in bad_limit.json()["error"]
+
+
+def test_node_port_validation(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    created = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Bad Port",
+            "host": "127.0.0.1",
+            "port": "not-a-port",
+            "username": "root",
+            "password": "",
+            "ssh_key_path": "",
+        },
+        token=token,
+    )
+    assert created.status_code == 400
+    assert "port must be an integer" in created.json()["error"]
+
+    ok = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Good Node",
+            "host": "127.0.0.1",
+            "port": 22,
+            "username": "root",
+            "password": "",
+            "ssh_key_path": "",
+        },
+        token=token,
+    )
+    assert ok.status_code == 201
+    node_id = ok.json()["id"]
+
+    updated = api.put_json(
+        f"/api/nodes/{node_id}",
+        {"port": "still-not-a-port"},
+        token=token,
+    )
+    assert updated.status_code == 400
+    assert "port must be an integer" in updated.json()["error"]
+
+
+def test_backup_import_requires_jobs_list(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    invalid = api.post_json("/api/backup/import", {"jobs": {}}, token=token)
+    assert invalid.status_code == 400
+    assert "Invalid backup format" in invalid.json()["error"]
+
+
+def test_analytics_scope_applies_to_recent_failures_and_sparkline(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    job = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Analytics Job",
+            "command": "echo analytics",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 0,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=token,
+    )
+    assert job.status_code == 201
+    job_id = job.json()["id"]
+
+    limited = api.post_json(
+        "/api/auth/api-keys",
+        {"name": "jobs-only-key", "permissions": ["view_own_jobs"]},
+        token=token,
+    )
+    assert limited.status_code == 201
+    api_key = limited.json()["api_key"]
+
+    denied_failures = api.get("/api/analytics/recent_failures", api_key=api_key)
+    assert denied_failures.status_code == 403
+
+    denied_sparkline = api.get(f"/api/analytics/sparkline/{job_id}", api_key=api_key)
+    assert denied_sparkline.status_code == 403

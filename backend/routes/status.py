@@ -1,7 +1,6 @@
 from flask import Blueprint, Response, jsonify
-from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
-from services.auth_helpers import get_user_by_username
+from services.auth_helpers import auth_required, get_request_user
 
 status_bp = Blueprint("status", __name__)
 
@@ -11,9 +10,9 @@ def _is_privileged(user):
 
 
 @status_bp.route("/jobs", methods=["GET"])
-@jwt_required()
+@auth_required()
 def all_status():
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -49,9 +48,9 @@ def all_status():
 
 
 @status_bp.route("/jobs/<int:jid>", methods=["GET"])
-@jwt_required()
+@auth_required()
 def job_status(jid):
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
 
@@ -107,6 +106,4 @@ def badge(jid):
   <text x="7" y="14" font-family="monospace" font-size="11" fill="#cbd5e1">{name}</text>
   <text x="{nw + 7}" y="14" font-family="monospace" font-size="11" fill="#fff" font-weight="bold">{label}</text>
 </svg>"""
-    return Response(
-        svg, mimetype="image/svg+xml", headers={"Cache-Control": "no-cache,no-store"}
-    )
+    return Response(svg, mimetype="image/svg+xml", headers={"Cache-Control": "no-cache,no-store"})

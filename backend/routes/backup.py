@@ -1,24 +1,23 @@
 from flask import Blueprint, jsonify, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
-from services.auth_helpers import get_user_by_username
+from services.audit import record_audit_event
+from services.auth_helpers import auth_required, get_request_user, request_has_permission
+from services.executor import encrypt_field, require_field_encryption
 
 backup_bp = Blueprint("backup", __name__)
 
 
 @backup_bp.route("/export", methods=["GET"])
-@jwt_required()
+@auth_required()
 def export_jobs():
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
 
     conn = get_connection()
     # Admin/manager export everything; regular users export only their own jobs
     if user["role"] in ("admin", "manager"):
-        jobs = [
-            dict(r) for r in conn.execute("SELECT * FROM jobs ORDER BY id").fetchall()
-        ]
+        jobs = [dict(r) for r in conn.execute("SELECT * FROM jobs ORDER BY id").fetchall()]
     else:
         jobs = [
             dict(r)
@@ -29,24 +28,32 @@ def export_jobs():
     conn.close()
 
     for j in jobs:
+        has_env_vars = bool(j.get("env_vars"))
         j.pop("id", None)
         j.pop("created_at", None)
         j.pop("last_status", None)
         j.pop("webhook_secret", None)
+        j.pop("ssh_password", None)
+        j.pop("env_vars", None)
         j.pop("user_id", None)
+        j["has_env_vars"] = has_env_vars
 
     return jsonify({"version": "1.0", "jobs": jobs, "count": len(jobs)})
 
 
 @backup_bp.route("/import", methods=["POST"])
-@jwt_required()
+@auth_required()
 def import_jobs():
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "backup_restore"):
+        return jsonify({"error": "Permission denied"}), 403
 
     data = request.json
     if not data or "jobs" not in data:
+        return jsonify({"error": "Invalid backup format"}), 400
+    if not isinstance(data.get("jobs"), list):
         return jsonify({"error": "Invalid backup format"}), 400
 
     conn = get_connection()
@@ -56,6 +63,8 @@ def import_jobs():
 
     for j in jobs:
         try:
+            require_field_encryption("ssh_password", j.get("ssh_password", ""))
+            require_field_encryption("env_vars", j.get("env_vars", "{}"), allow_empty_json=True)
             conn.execute(
                 """
                 INSERT INTO jobs
@@ -93,7 +102,7 @@ def import_jobs():
                     "retry_count": j.get("retry_count", 0),
                     "retry_delay": j.get("retry_delay", 60),
                     "timeout_seconds": j.get("timeout_seconds", 0),
-                    "env_vars": j.get("env_vars", "{}"),
+                    "env_vars": encrypt_field(j.get("env_vars", "{}")),
                     "tags": j.get("tags", "[]"),
                     "notify_on_fail": j.get("notify_on_fail", 0),
                     "notify_on_recover": j.get("notify_on_recover", 0),
@@ -105,4 +114,11 @@ def import_jobs():
 
     conn.commit()
     conn.close()
+    record_audit_event(
+        "backup.imported",
+        "backup",
+        actor=user,
+        target_name="jobs",
+        details={"imported": created, "errors": len(errors)},
+    )
     return jsonify({"imported": created, "errors": errors})

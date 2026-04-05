@@ -1,70 +1,26 @@
 import json
-import threading
 
 from flask import Blueprint, jsonify, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
 from models.database import get_connection
-from services.auth_helpers import get_user_by_username
-from services.sanitizer import sanitize_command
+from services.audit import record_audit_event
+from services.auth_helpers import auth_required, get_request_user, request_has_permission
+from services.execution_requests import request_job_run
+from services.executor import cancel_job, is_job_running
+from services.job_queue import request_job_cancel
 from services.scheduler import schedule_job, unschedule_job
-from services.executor import encrypt_field, cancel_job, is_job_running
+from services.job_service import (
+    JobPermissionError,
+    JobValidationError,
+    ensure_can_modify,
+    load_job_payload,
+    sanitize_job_response,
+)
 
 jobs_bp = Blueprint("jobs", __name__)
 
 
-def _validate_cron(expr: str):
-    """Return (True, None) if expr is a valid 5-field cron; (False, msg) otherwise."""
-    parts = (expr or "").strip().split()
-    if len(parts) != 5:
-        return False, "Cron expression must have exactly 5 fields (minute hour day month weekday)"
-    try:
-        from apscheduler.triggers.cron import CronTrigger
-        CronTrigger(minute=parts[0], hour=parts[1], day=parts[2],
-                    month=parts[3], day_of_week=parts[4])
-        return True, None
-    except Exception as e:
-        return False, str(e)
-
-
 def _row(row):
     return dict(row) if row else None
-
-
-def _can_modify(user, job):
-    if user["role"] in ("admin", "manager"):
-        return True
-    return job["user_id"] == user["id"]
-
-
-def _payload(d):
-    return {
-        "name": d.get("name", ""),
-        "command": d.get("command", ""),
-        "job_type": d.get("job_type", "shell"),
-        "node_id": d.get("node_id") or None,
-        "http_url": d.get("http_url", ""),
-        "http_method": d.get("http_method", "GET"),
-        "http_headers": d.get("http_headers", "{}"),
-        "http_body": d.get("http_body", ""),
-        "ssh_host": d.get("ssh_host", ""),
-        "ssh_port": d.get("ssh_port", 22),
-        "ssh_user": d.get("ssh_user", ""),
-        # Encrypt at rest — decrypt_field() in executor.py reverses this at run-time.
-        # If FIELD_ENCRYPT_KEY is unset, encrypt_field() is a no-op and the value
-        # is stored as plaintext (unchanged behaviour for existing deployments).
-        "ssh_password": encrypt_field(d.get("ssh_password", "")),
-        "ssh_key_path": d.get("ssh_key_path", ""),
-        "cron_expr": d.get("cron_expr", ""),
-        "enabled": d.get("enabled", 1),
-        "depends_on": d.get("depends_on") or None,
-        "retry_count": d.get("retry_count", 0),
-        "retry_delay": d.get("retry_delay", 60),
-        "timeout_seconds": d.get("timeout_seconds", 0),
-        "env_vars": d.get("env_vars", "{}"),
-        "tags": d.get("tags", "[]"),
-        "notify_on_fail": d.get("notify_on_fail", 0),
-        "notify_on_recover": d.get("notify_on_recover", 0),
-    }
 
 
 def _enrich_owner(jobs, conn):
@@ -72,20 +28,25 @@ def _enrich_owner(jobs, conn):
     if not uid_set:
         return jobs
     ph = ",".join("?" * len(uid_set))
-    users = conn.execute(
-        f"SELECT id, username FROM users WHERE id IN ({ph})", uid_set
-    ).fetchall()
+    users = conn.execute(f"SELECT id, username FROM users WHERE id IN ({ph})", uid_set).fetchall()
     uid_map = {u["id"]: u["username"] for u in users}
     for j in jobs:
         j["owner_username"] = uid_map.get(j["user_id"], "unknown")
     return jobs
 
 
+def _job_audit_details(job):
+    return {
+        "job_type": job.get("job_type"),
+        "enabled": bool(job.get("enabled")),
+        "cron_expr": job.get("cron_expr"),
+    }
+
+
 @jobs_bp.route("/", methods=["GET"])
-@jwt_required()
+@auth_required()
 def get_jobs():
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     tag = request.args.get("tag", "").strip()
     conn = get_connection()
 
@@ -104,39 +65,29 @@ def get_jobs():
         ).fetchall()
         jobs = [dict(r) for r in rows]
         for j in jobs:
-            j["owner_username"] = username
+            j["owner_username"] = user["username"]
 
     conn.close()
 
     if tag:
         jobs = [j for j in jobs if tag in json.loads(j.get("tags") or "[]")]
 
-    return jsonify(jobs)
+    return jsonify([sanitize_job_response(job) for job in jobs])
 
 
 @jobs_bp.route("/", methods=["POST"])
-@jwt_required()
+@auth_required()
 def create_job():
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
-    p = _payload(request.json or {})
-
-    if p["job_type"] == "shell":
-        is_safe, reason = sanitize_command(p.get("command", ""))
-        if not is_safe:
-            return jsonify({"error": f"Command blocked: {reason}"}), 400
+    user = get_request_user()
+    try:
+        p = load_job_payload(request.json or {})
+    except JobValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     if not user:
         return jsonify({"error": "User not found"}), 404
-
-    if not p["name"].strip():
-        return jsonify({"error": "name is required"}), 400
-    if not p["cron_expr"].strip():
-        return jsonify({"error": "cron_expr is required"}), 400
-
-    ok, err = _validate_cron(p["cron_expr"])
-    if not ok:
-        return jsonify({"error": f"Invalid cron expression: {err}"}), 400
+    if not request_has_permission(user, "create_jobs"):
+        return jsonify({"error": "Permission denied"}), 403
 
     p["user_id"] = user["id"]
     conn = get_connection()
@@ -156,20 +107,26 @@ def create_job():
         p,
     )
     conn.commit()
-    job = _row(
-        conn.execute("SELECT * FROM jobs WHERE id=?", (cur.lastrowid,)).fetchone()
-    )
+    job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (cur.lastrowid,)).fetchone())
     conn.close()
     if job and job["enabled"]:
         schedule_job(job)
-    return jsonify(job), 201
+    if job:
+        record_audit_event(
+            "job.created",
+            "job",
+            actor=user,
+            target_id=job["id"],
+            target_name=job["name"],
+            details=_job_audit_details(job),
+        )
+    return jsonify(sanitize_job_response(job)), 201
 
 
 @jobs_bp.route("/<int:jid>", methods=["PUT"])
-@jwt_required()
+@auth_required()
 def update_job(jid):
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -178,24 +135,24 @@ def update_job(jid):
     if not user:
         conn.close()
         return jsonify({"error": "User not found"}), 404
-    # BUG FIX: ownership check added
-    if not _can_modify(user, job):
+    if not request_has_permission(user, "edit_jobs"):
         conn.close()
         return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify(user, job)
+    except JobPermissionError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 403
 
-    p = {**_payload(request.json or {}), "id": jid}
-    if p["job_type"] == "shell":
-        is_safe, reason = sanitize_command(p.get("command", ""))
-        if not is_safe:
-            conn.close()
-            return jsonify({"error": f"Command blocked: {reason}"}), 400
+    incoming = request.json or {}
+    try:
+        p = load_job_payload(incoming, existing_job=job)
+        p["id"] = jid
+    except JobValidationError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 400
 
-    if p["cron_expr"].strip():
-        ok, err = _validate_cron(p["cron_expr"])
-        if not ok:
-            conn.close()
-            return jsonify({"error": f"Invalid cron expression: {err}"}), 400
-
+    before = _job_audit_details(job)
     conn.execute(
         """
         UPDATE jobs SET node_id=:node_id,name=:name,command=:command,job_type=:job_type,
@@ -218,14 +175,21 @@ def update_job(jid):
     unschedule_job(jid)
     if job["enabled"]:
         schedule_job(job)
-    return jsonify(job)
+    record_audit_event(
+        "job.updated",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+        details={"before": before, "after": _job_audit_details(job)},
+    )
+    return jsonify(sanitize_job_response(job))
 
 
 @jobs_bp.route("/<int:jid>", methods=["DELETE"])
-@jwt_required()
+@auth_required()
 def delete_job(jid):
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -234,24 +198,35 @@ def delete_job(jid):
     if not user:
         conn.close()
         return jsonify({"error": "User not found"}), 404
-    # BUG FIX: ownership check added
-    if not _can_modify(user, job):
+    if not request_has_permission(user, "delete_jobs"):
         conn.close()
         return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify(user, job)
+    except JobPermissionError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 403
 
     unschedule_job(jid)
     conn.execute("DELETE FROM executions WHERE job_id=?", (jid,))
     conn.execute("DELETE FROM jobs WHERE id=?", (jid,))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "job.deleted",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+        details=_job_audit_details(job),
+    )
     return jsonify({"message": "deleted"})
 
 
 @jobs_bp.route("/<int:jid>/toggle", methods=["POST"])
-@jwt_required()
+@auth_required()
 def toggle_job(jid):
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     if not job:
@@ -260,10 +235,14 @@ def toggle_job(jid):
     if not user:
         conn.close()
         return jsonify({"error": "User not found"}), 404
-    # BUG FIX: ownership check added
-    if not _can_modify(user, job):
+    if not request_has_permission(user, "edit_jobs"):
         conn.close()
         return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify(user, job)
+    except JobPermissionError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 403
 
     new = 0 if job["enabled"] else 1
     conn.execute("UPDATE jobs SET enabled=? WHERE id=?", (new, jid))
@@ -273,14 +252,21 @@ def toggle_job(jid):
         schedule_job({**job, "enabled": 1})
     else:
         unschedule_job(jid)
+    record_audit_event(
+        "job.toggled",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+        details={"enabled": bool(new)},
+    )
     return jsonify({"enabled": new})
 
 
 @jobs_bp.route("/<int:jid>/run", methods=["POST"])
-@jwt_required()
+@auth_required()
 def run_now(jid):
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     conn.close()
@@ -288,30 +274,46 @@ def run_now(jid):
         return jsonify({"error": "Not found"}), 404
     if not user:
         return jsonify({"error": "User not found"}), 404
-    # BUG FIX: ownership check added
-    if not _can_modify(user, job):
+    if not request_has_permission(user, "edit_jobs"):
         return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify(user, job)
+    except JobPermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
 
-    from services.executor import run_job
+    wait_for_result = request.args.get("wait") == "1"
+    if wait_for_result:
+        record_audit_event(
+            "job.run_requested",
+            "job",
+            actor=user,
+            target_id=job["id"],
+            target_name=job["name"],
+            details={"mode": "sync"},
+        )
+        try:
+            direct = request_job_run(job, user, wait=True)
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 409
+        return jsonify(direct["result"])
 
-    # ?wait=1 runs synchronously and returns the full result (used by onboarding test).
-    # Default is async (fire-and-forget) to avoid blocking the request for long jobs.
-    if request.args.get("wait") == "1":
-        result = run_job(job, triggered_by="manual")
-        return jsonify(result)
-
-    def _execute():
-        run_job(job, triggered_by="manual")
-
-    threading.Thread(target=_execute, daemon=True).start()
-    return jsonify({"status": "started", "job_id": jid})
+    requested = request_job_run(job, user, wait=False)
+    queue_id = requested["queue_id"]
+    record_audit_event(
+        "job.run_requested",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+        details={"mode": "async", "queue_id": queue_id},
+    )
+    return jsonify({"status": "queued", "job_id": jid, "queue_id": queue_id})
 
 
 @jobs_bp.route("/<int:jid>/cancel", methods=["POST"])
-@jwt_required()
+@auth_required()
 def cancel_job_route(jid):
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     conn = get_connection()
     job = _row(conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     conn.close()
@@ -319,23 +321,49 @@ def cancel_job_route(jid):
         return jsonify({"error": "Not found"}), 404
     if not user:
         return jsonify({"error": "User not found"}), 404
-    if not _can_modify(user, job):
+    if not request_has_permission(user, "edit_jobs"):
         return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify(user, job)
+    except JobPermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
 
-    if not is_job_running(jid):
-        return jsonify({"error": "Job is not currently running"}), 409
-
-    killed, msg = cancel_job(jid)
-    if killed:
+    if is_job_running(jid):
+        queue_updates = request_job_cancel(jid)
+        killed, msg = cancel_job(jid)
+        if not killed and not queue_updates:
+            return jsonify(
+                {"error": msg or "Could not cancel job (may have already finished)"}
+            ), 409
+        record_audit_event(
+            "job.cancel_requested",
+            "job",
+            actor=user,
+            target_id=job["id"],
+            target_name=job["name"],
+            details={"queue_ids": [entry["id"] for entry in queue_updates]} if queue_updates else None,
+        )
         return jsonify({"status": "cancelled", "job_id": jid})
-    return jsonify({"error": msg or "Could not cancel job (may have already finished)"}), 409
+
+    queue_updates = request_job_cancel(jid)
+    if queue_updates:
+        record_audit_event(
+            "job.cancel_requested",
+            "job",
+            actor=user,
+            target_id=job["id"],
+            target_name=job["name"],
+            details={"queue_ids": [entry["id"] for entry in queue_updates]},
+        )
+        return jsonify({"status": "cancelled", "job_id": jid, "queue_updates": queue_updates})
+
+    return jsonify({"error": "Job is not currently running"}), 409
 
 
 @jobs_bp.route("/bulk", methods=["POST"])
-@jwt_required()
+@auth_required()
 def bulk_action():
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     d = request.json or {}
     action = d.get("action")
     ids = d.get("ids", [])
@@ -359,7 +387,9 @@ def bulk_action():
     if user["role"] == "user":
         jobs = conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()
         for job in jobs:
-            if not _can_modify(user, dict(job)):
+            try:
+                ensure_can_modify(user, dict(job))
+            except JobPermissionError:
                 conn.close()
                 return jsonify({"error": "Permission denied on one or more jobs"}), 403
 
@@ -380,14 +410,20 @@ def bulk_action():
 
     conn.commit()
     conn.close()
+    record_audit_event(
+        f"job.bulk_{action}",
+        "job_bulk",
+        actor=user,
+        target_name=f"{len(ids)} jobs",
+        details={"count": len(ids), "ids": ids},
+    )
     return jsonify({"success": True, "affected": len(ids), "action": action})
 
 
 @jobs_bp.route("/tags", methods=["GET"])
-@jwt_required()
+@auth_required()
 def get_all_tags():
-    username = get_jwt_identity()
-    user = get_user_by_username(username)
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
     conn = get_connection()
@@ -396,9 +432,7 @@ def get_all_tags():
     if user["role"] in ("admin", "manager"):
         rows = conn.execute("SELECT tags FROM jobs").fetchall()
     else:
-        rows = conn.execute(
-            "SELECT tags FROM jobs WHERE user_id=?", (user["id"],)
-        ).fetchall()
+        rows = conn.execute("SELECT tags FROM jobs WHERE user_id=?", (user["id"],)).fetchall()
 
     conn.close()
     all_tags = set()
@@ -411,7 +445,7 @@ def get_all_tags():
 
 
 @jobs_bp.route("/check-command", methods=["POST"])
-@jwt_required()
+@auth_required()
 def check_command():
     from services.sanitizer import get_warnings, sanitize_command
 

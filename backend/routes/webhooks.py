@@ -1,21 +1,22 @@
 import secrets
-import threading
 
-from flask import Blueprint, jsonify, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
+from flask import Blueprint, jsonify
 from models.database import get_connection
-from services.auth_helpers import get_user_by_username
-from services.executor import run_job
+from services.audit import record_audit_event
+from services.auth_helpers import auth_required, get_request_user, request_has_permission
+from services.job_queue import enqueue_job
 
 webhooks_bp = Blueprint("webhooks", __name__)
 
 
 @webhooks_bp.route("/generate/<int:jid>", methods=["POST"])
-@jwt_required()
+@auth_required()
 def generate_webhook(jid):
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "manage_webhooks"):
+        return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
     job = conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
@@ -30,6 +31,13 @@ def generate_webhook(jid):
     conn.execute("UPDATE jobs SET webhook_secret=? WHERE id=?", (secret, jid))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "webhook.generated",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+    )
     return jsonify({"webhook_secret": secret, "job_id": jid})
 
 
@@ -37,9 +45,7 @@ def generate_webhook(jid):
 def trigger_webhook(secret):
     # Intentionally no auth — the secret itself is the auth mechanism
     conn = get_connection()
-    job = conn.execute(
-        "SELECT * FROM jobs WHERE webhook_secret=?", (secret,)
-    ).fetchone()
+    job = conn.execute("SELECT * FROM jobs WHERE webhook_secret=?", (secret,)).fetchone()
     conn.close()
 
     if not job:
@@ -47,26 +53,26 @@ def trigger_webhook(secret):
     if not job["enabled"]:
         return jsonify({"error": "Job is disabled"}), 403
 
-    def _execute():
-        run_job(dict(job), triggered_by="webhook")
-
-    threading.Thread(target=_execute, daemon=True).start()
+    queue_id = enqueue_job(job["id"], "webhook")
     return jsonify(
         {
             "job_id": job["id"],
             "job_name": job["name"],
-            "status": "started",
+            "status": "queued",
             "triggered_by": "webhook",
+            "queue_id": queue_id,
         }
     )
 
 
 @webhooks_bp.route("/revoke/<int:jid>", methods=["DELETE"])
-@jwt_required()
+@auth_required()
 def revoke_webhook(jid):
-    user = get_user_by_username(get_jwt_identity())
+    user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "manage_webhooks"):
+        return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
     job = conn.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
@@ -80,4 +86,11 @@ def revoke_webhook(jid):
     conn.execute("UPDATE jobs SET webhook_secret=NULL WHERE id=?", (jid,))
     conn.commit()
     conn.close()
+    record_audit_event(
+        "webhook.revoked",
+        "job",
+        actor=user,
+        target_id=job["id"],
+        target_name=job["name"],
+    )
     return jsonify({"message": "Webhook revoked"})
