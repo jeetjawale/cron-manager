@@ -1,37 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { io } from 'socket.io-client'
+import { getJobExecutions, getJobLiveEvents } from '../api'
+import { getLiveLogSocket } from './liveLogSocket'
 
-// In dev, Vite proxies /socket.io → backend, so use '' (relative).
-// In prod, VITE_API_URL points to the backend origin.
-const WS_URL = import.meta.env.VITE_API_URL || ''
-
-let socket = null
-
-export function getSocket() {
-  if (!socket) {
-    const token = localStorage.getItem('cm_token') || ''
-    socket = io(WS_URL, {
-      transports: ['websocket'],
-      query: { token },
-    })
-  }
-  return socket
-}
-
-export default function LiveLog({ jobId, onClose }) {
+function LiveLogSession({ jobId, requestedAt, queueId, onClose }) {
   const [lines, setLines] = useState([])
   const [done, setDone]   = useState(false)
+  const [started, setStarted] = useState(false)
   const bottomRef = useRef(null)
+  const lastEventIdRef = useRef(0)
 
   useEffect(() => {
-    const sio = getSocket()
+    const sio = getLiveLogSocket()
 
     const handler = (data) => {
       if (data.job_id !== jobId) return
+      if (queueId && data.queue_id && Number(data.queue_id) !== Number(queueId)) return
 
       if (data.type === 'start') {
         setLines([{ type:'info', text:`▶ Job started (${data.triggered_by})` }])
         setDone(false)
+        setStarted(true)
       } else if (data.type === 'stdout') {
         setLines(l => [...l, { type:'out', text: data.data }])
       } else if (data.type === 'stderr') {
@@ -47,7 +35,97 @@ export default function LiveLog({ jobId, onClose }) {
 
     sio.on('job_log', handler)
     return () => sio.off('job_log', handler)
-  }, [jobId])
+  }, [jobId, queueId])
+
+  useEffect(() => {
+    if (!jobId || done) return
+
+    let cancelled = false
+    const minStartedAt = requestedAt ? new Date(requestedAt).getTime() - 5000 : 0
+
+    const applyEvent = (event) => {
+      let payload = event?.payload
+      try {
+        payload = typeof payload === 'string' ? JSON.parse(payload) : payload
+      } catch {
+        payload = { type: event?.event_type || 'info', data: event?.payload || '' }
+      }
+
+      if (payload.type === 'start') {
+        setLines([{ type:'info', text:`▶ Job started (${payload.triggered_by})` }])
+        setStarted(true)
+        setDone(false)
+      } else if (payload.type === 'stdout') {
+        setLines((l) => [...l, { type:'out', text: payload.data }])
+      } else if (payload.type === 'stderr') {
+        setLines((l) => [...l, { type:'err', text: payload.data }])
+      } else if (payload.type === 'done') {
+        setLines((l) => [...l, {
+          type: payload.exit_code === 0 ? 'success' : 'error',
+          text: `\n✓ Completed with exit code ${payload.exit_code}`,
+        }])
+        setDone(true)
+      }
+    }
+
+    const pollEvents = async () => {
+      try {
+        const response = await getJobLiveEvents(jobId, {
+          since_id: lastEventIdRef.current,
+          ...(queueId ? { queue_id: queueId } : {}),
+        })
+        if (cancelled) return
+        for (const event of response.data || []) {
+          lastEventIdRef.current = Math.max(lastEventIdRef.current, Number(event.id || 0))
+          applyEvent(event)
+        }
+      } catch {
+        // fall back to saved executions
+      }
+    }
+
+    const poll = async () => {
+      await pollEvents()
+      try {
+        const response = await getJobExecutions(jobId)
+        if (cancelled) return
+
+        const match = (response.data || []).find((entry) => {
+          const startedAt = entry?.started_at ? new Date(entry.started_at).getTime() : 0
+          return startedAt >= minStartedAt
+        })
+
+        if (!match) {
+          if (!started && queueId) {
+            setLines([{ type:'info', text:`⏳ Queued for worker (#${queueId})` }])
+          }
+          return
+        }
+
+        const nextLines = [
+          { type:'info', text:`▶ Job started (${match.triggered_by || 'manual'})` },
+        ]
+        if (match.stdout) nextLines.push({ type:'out', text: match.stdout })
+        if (match.stderr) nextLines.push({ type:'err', text: match.stderr })
+        nextLines.push({
+          type: match.exit_code === 0 ? 'success' : 'error',
+          text: `\n✓ Completed with exit code ${match.exit_code}`,
+        })
+        setLines(nextLines)
+        setStarted(true)
+        setDone(true)
+      } catch {
+        // keep waiting; websocket may still produce logs
+      }
+    }
+
+    poll()
+    const timer = setInterval(poll, 700)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [jobId, requestedAt, queueId, done, started])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior:'smooth' })
@@ -129,5 +207,15 @@ export default function LiveLog({ jobId, onClose }) {
         )}
       </div>
     </div>
+  )
+}
+
+export default function LiveLog(props) {
+  const { jobId, queueId, requestedAt } = props
+  return (
+    <LiveLogSession
+      key={`${jobId}:${queueId ?? 'none'}:${requestedAt ?? 'none'}`}
+      {...props}
+    />
   )
 }

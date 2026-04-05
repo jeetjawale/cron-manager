@@ -1,7 +1,7 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { logoutUser } from "../api";
-
-const AuthContext = createContext(null);
+import { AuthContext } from "./AuthContextInternal";
+import { resetLiveLogSocket } from "../components/liveLogSocket";
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(localStorage.getItem("cm_token"));
@@ -13,16 +13,23 @@ export function AuthProvider({ children }) {
   const [onboarded, setOnboarded] = useState(
     localStorage.getItem("cm_onboarded") === "1",
   );
-  const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState(
     localStorage.getItem("cm_theme") || "dark",
   );
+  const loading = false;
 
   useEffect(() => {
-    // api.js uses its own axios instance with a request interceptor that reads
-    // the token from localStorage on every request — no global default needed.
-    setLoading(false);
-  }, [token]);
+    const syncFromStorage = () => {
+      setToken(localStorage.getItem("cm_token"));
+      setUser(localStorage.getItem("cm_user"));
+      setRole(localStorage.getItem("cm_role") || "user");
+      setPermissions(JSON.parse(localStorage.getItem("cm_permissions") || "[]"));
+      setOnboarded(localStorage.getItem("cm_onboarded") === "1");
+    };
+
+    window.addEventListener("cm-auth-changed", syncFromStorage);
+    return () => window.removeEventListener("cm-auth-changed", syncFromStorage);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -47,6 +54,7 @@ export function AuthProvider({ children }) {
     setRole(userRole);
     setPermissions(perms);
     setOnboarded(isOnboarded);
+    resetLiveLogSocket();
   };
 
   const logout = async () => {
@@ -55,6 +63,7 @@ export function AuthProvider({ children }) {
     } catch {
       /* ignore — token blacklist best effort */
     }
+    resetLiveLogSocket();
     localStorage.removeItem("cm_token");
     localStorage.removeItem("cm_user");
     localStorage.removeItem("cm_role");
@@ -66,6 +75,7 @@ export function AuthProvider({ children }) {
     setRole("user");
     setPermissions([]);
     setOnboarded(false);
+    window.dispatchEvent(new Event("cm-auth-changed"));
   };
 
   const markOnboarded = () => {
@@ -97,5 +107,3 @@ export function AuthProvider({ children }) {
     </AuthContext.Provider>
   );
 }
-
-export const useAuth = () => useContext(AuthContext);

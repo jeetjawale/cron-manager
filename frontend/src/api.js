@@ -6,7 +6,38 @@ const BASE = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/api`
   : "/api";
 
-const api = axios.create({ baseURL: BASE });
+const SESSION_KEYS = [
+  "cm_token",
+  "cm_user",
+  "cm_role",
+  "cm_permissions",
+  "cm_onboarded",
+];
+
+const api = axios.create({
+  baseURL: BASE,
+  withCredentials: true,
+});
+
+const clearSession = () => {
+  SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
+  window.dispatchEvent(new Event("cm-auth-changed"));
+};
+
+const persistSession = (data) => {
+  if (data.token) localStorage.setItem("cm_token", data.token);
+  if (data.username) localStorage.setItem("cm_user", data.username);
+  if (data.role) localStorage.setItem("cm_role", data.role);
+  if (data.permissions) {
+    localStorage.setItem("cm_permissions", JSON.stringify(data.permissions));
+  }
+  if (typeof data.onboarded === "boolean") {
+    localStorage.setItem("cm_onboarded", data.onboarded ? "1" : "0");
+  }
+  window.dispatchEvent(new Event("cm-auth-changed"));
+};
+
+let refreshPromise = null;
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("cm_token");
@@ -16,13 +47,52 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (res) => res,
-  (err) => {
-    if (err.response?.status === 401) {
-      localStorage.removeItem("cm_token");
-      localStorage.removeItem("cm_user");
-      window.location.href = "/login";
+  async (err) => {
+    const original = err.config || {};
+    const status = err.response?.status;
+    const url = original.url || "";
+
+    if (status !== 401) {
+      return Promise.reject(err);
     }
-    return Promise.reject(err);
+
+    if (url === "/auth/login" || url === "/auth/register") {
+      return Promise.reject(err);
+    }
+
+    if (url === "/auth/refresh") {
+      clearSession();
+      if (window.location.pathname !== "/login") {
+        window.location.href = "/login";
+      }
+      return Promise.reject(err);
+    }
+
+    if (original._retry) {
+      return Promise.reject(err);
+    }
+
+    try {
+      if (!refreshPromise) {
+        refreshPromise = api.post("/auth/refresh").finally(() => {
+          refreshPromise = null;
+        });
+      }
+
+      const refreshResponse = await refreshPromise;
+      persistSession(refreshResponse.data);
+      original._retry = true;
+      original.headers = original.headers || {};
+      original.headers["Authorization"] =
+        `Bearer ${refreshResponse.data.token}`;
+      return api(original);
+    } catch (refreshErr) {
+      clearSession();
+      if (window.location.pathname !== "/login") {
+        window.location.href = "/login";
+      }
+      return Promise.reject(refreshErr);
+    }
   },
 );
 
@@ -39,6 +109,17 @@ export const registerUser = (d) => api.post("/auth/register", d);
 export const getMe = () => api.get("/auth/me");
 export const getUsers = () => api.get("/auth/users");
 export const deleteUser = (id) => api.delete(`/auth/users/${id}`);
+export const getInvites = () => api.get("/auth/invites");
+export const createInvite = (d) => api.post("/auth/invites", d);
+export const revokeInvite = (id) => api.delete(`/auth/invites/${id}`);
+export const getApiKeys = () => api.get("/auth/api-keys");
+export const createApiKey = (d) => api.post("/auth/api-keys", d);
+export const revokeApiKey = (id) => api.delete(`/auth/api-keys/${id}`);
+export const getSessions = () => api.get("/auth/sessions");
+export const revokeSession = (id) => api.delete(`/auth/sessions/${id}`);
+export const changePassword = (d) => api.post("/auth/password/change", d);
+export const requestPasswordReset = (d) => api.post("/auth/password-reset/request", d);
+export const confirmPasswordReset = (d) => api.post("/auth/password-reset/confirm", d);
 
 // Jobs
 export const getJobs = (tag) =>
@@ -55,6 +136,8 @@ export const bulkAction = (action, ids) =>
 // Executions
 export const searchExecutions = (params) => api.get("/executions/", { params });
 export const getJobExecutions = (id) => api.get(`/executions/job/${id}`);
+export const getJobLiveEvents = (id, params = {}) =>
+  api.get(`/executions/job/${id}/live`, { params });
 
 // AI
 export const generateCron = (text) => api.post("/ai/cron", { text });
@@ -86,6 +169,7 @@ export const updatePipeline = (id, d) => api.put(`/pipelines/${id}`, d);
 export const deletePipeline = (id) => api.delete(`/pipelines/${id}`);
 export const runPipeline = (id) => api.post(`/pipelines/${id}/run`);
 export const getPipelineRuns = (id) => api.get(`/pipelines/${id}/runs`);
+export const cancelPipelineRun = (id) => api.post(`/pipelines/runs/${id}/cancel`);
 
 export const updateUserRole = (id, role) =>
   api.put(`/auth/users/${id}/role`, { role });
@@ -96,7 +180,12 @@ export const completeOnboarding = () => api.post("/auth/onboarding/complete");
 export const resetOnboarding = (uid) =>
   api.post(`/auth/onboarding/reset/${uid}`);
 export const logoutUser = () => api.post("/auth/logout");
+export const refreshSession = () => api.post("/auth/refresh");
 
 // Notification settings
 export const getNotificationSettings = () => api.get("/auth/me/notifications");
 export const updateNotificationSettings = (d) => api.put("/auth/me/notifications", d);
+
+// Audit log
+export const getAuditLogs = (limit = 100) =>
+  api.get("/audit/", { params: { limit } });
