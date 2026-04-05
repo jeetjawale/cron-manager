@@ -2,7 +2,6 @@ import json
 import socket
 import time
 
-from config import Config
 from models.database import get_connection
 
 

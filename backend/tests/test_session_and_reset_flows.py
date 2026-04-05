@@ -105,8 +105,6 @@ def test_password_change_revokes_current_sessions(api):
     new_login = api.login("admin", "Admin456!")
     assert new_login.status_code == 200
 
-    sessions_after = new_login
-
 
 def test_revoking_one_session_only_blocks_that_refresh_token(api):
     bootstrap = _new_session_client(api.base_url)

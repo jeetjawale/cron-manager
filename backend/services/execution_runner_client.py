@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from config import Config
+
 from services.execution_persistence import save_and_notify
 from services.execution_runner_queue import enqueue_runner_task, wait_for_runner_task
 from services.execution_runners import run_shell
@@ -47,9 +48,9 @@ def run_shell_via_runner(job, triggered_by, queue_id=None):
         )
 
     if task.get("result_payload"):
-        import json
-
         try:
+            import json
+
             return json.loads(task["result_payload"])
         except Exception:
             pass

@@ -41,7 +41,7 @@ def test_worker_mode_external_rejects_sync_job_runs(monkeypatch):
     monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("WORKER_MODE", "external")
 
-    config = _reload_config()
+    _reload_config()
     import services.execution_requests as execution_requests
 
     importlib.reload(execution_requests)

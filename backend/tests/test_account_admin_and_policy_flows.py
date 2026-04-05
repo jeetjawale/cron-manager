@@ -1,6 +1,3 @@
-import requests
-
-
 def test_notifications_and_api_key_lifecycle(api):
     admin = api.register("admin", "Admin123!")
     assert admin.status_code == 201

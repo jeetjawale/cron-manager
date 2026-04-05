@@ -1,6 +1,7 @@
 import logging
 
 from config import Config
+
 from services.execution_runner_queue import (
     load_runner_job,
     mark_runner_task_failed,

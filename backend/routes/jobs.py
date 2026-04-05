@@ -7,7 +7,6 @@ from services.auth_helpers import auth_required, get_request_user, request_has_p
 from services.execution_requests import request_job_run
 from services.executor import cancel_job, is_job_running
 from services.job_queue import request_job_cancel
-from services.scheduler import schedule_job, unschedule_job
 from services.job_service import (
     JobPermissionError,
     JobValidationError,
@@ -15,6 +14,7 @@ from services.job_service import (
     load_job_payload,
     sanitize_job_response,
 )
+from services.scheduler import schedule_job, unschedule_job
 
 jobs_bp = Blueprint("jobs", __name__)
 
