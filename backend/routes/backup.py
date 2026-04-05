@@ -2,7 +2,13 @@ from flask import Blueprint, jsonify, request
 from models.database import get_connection
 from services.audit import record_audit_event
 from services.auth_helpers import auth_required, get_request_user, request_has_permission
-from services.executor import encrypt_field, require_field_encryption
+from services.backup_service import (
+    BackupValidationError,
+    import_job_params,
+    serialize_export_job,
+    summarize_import_result,
+    validate_backup_payload,
+)
 
 backup_bp = Blueprint("backup", __name__)
 
@@ -27,16 +33,7 @@ def export_jobs():
         ]
     conn.close()
 
-    for j in jobs:
-        has_env_vars = bool(j.get("env_vars"))
-        j.pop("id", None)
-        j.pop("created_at", None)
-        j.pop("last_status", None)
-        j.pop("webhook_secret", None)
-        j.pop("ssh_password", None)
-        j.pop("env_vars", None)
-        j.pop("user_id", None)
-        j["has_env_vars"] = has_env_vars
+    jobs = [serialize_export_job(j) for j in jobs]
 
     return jsonify({"version": "1.0", "jobs": jobs, "count": len(jobs)})
 
@@ -50,21 +47,17 @@ def import_jobs():
     if not request_has_permission(user, "backup_restore"):
         return jsonify({"error": "Permission denied"}), 403
 
-    data = request.json
-    if not data or "jobs" not in data:
-        return jsonify({"error": "Invalid backup format"}), 400
-    if not isinstance(data.get("jobs"), list):
-        return jsonify({"error": "Invalid backup format"}), 400
+    try:
+        jobs = validate_backup_payload(request.json)
+    except BackupValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     conn = get_connection()
-    jobs = data["jobs"]
     created = 0
     errors = []
 
     for j in jobs:
         try:
-            require_field_encryption("ssh_password", j.get("ssh_password", ""))
-            require_field_encryption("env_vars", j.get("env_vars", "{}"), allow_empty_json=True)
             conn.execute(
                 """
                 INSERT INTO jobs
@@ -82,31 +75,7 @@ def import_jobs():
                  :retry_count, :retry_delay, :timeout_seconds,
                  :env_vars, :tags, :notify_on_fail, :notify_on_recover)
             """,
-                {
-                    "user_id": user["id"],
-                    "name": j.get("name", "Imported Job"),
-                    "command": j.get("command", ""),
-                    "job_type": j.get("job_type", "shell"),
-                    "http_url": j.get("http_url", ""),
-                    "http_method": j.get("http_method", "GET"),
-                    "http_headers": j.get("http_headers", "{}"),
-                    "http_body": j.get("http_body", ""),
-                    "ssh_host": j.get("ssh_host", ""),
-                    "ssh_port": j.get("ssh_port", 22),
-                    "ssh_user": j.get("ssh_user", ""),
-                    "ssh_password": j.get("ssh_password", ""),
-                    "ssh_key_path": j.get("ssh_key_path", ""),
-                    "cron_expr": j.get("cron_expr", "* * * * *"),
-                    "enabled": 0,
-                    "depends_on": None,
-                    "retry_count": j.get("retry_count", 0),
-                    "retry_delay": j.get("retry_delay", 60),
-                    "timeout_seconds": j.get("timeout_seconds", 0),
-                    "env_vars": encrypt_field(j.get("env_vars", "{}")),
-                    "tags": j.get("tags", "[]"),
-                    "notify_on_fail": j.get("notify_on_fail", 0),
-                    "notify_on_recover": j.get("notify_on_recover", 0),
-                },
+                import_job_params(j, user["id"]),
             )
             created += 1
         except Exception as e:
@@ -119,6 +88,6 @@ def import_jobs():
         "backup",
         actor=user,
         target_name="jobs",
-        details={"imported": created, "errors": len(errors)},
+        details={"imported": created, "errors": len(errors), "requested": len(jobs)},
     )
-    return jsonify({"imported": created, "errors": errors})
+    return jsonify(summarize_import_result(len(jobs), created, errors))

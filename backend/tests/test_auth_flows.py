@@ -18,7 +18,7 @@ def test_invites_and_api_keys(api):
     invite_body = invite.json()
     assert invite_body["token"].startswith("cmi_")
 
-    bob = api.register("bob", "Bob123!", invite_token=invite_body["token"])
+    bob = api.register("bob", "Bob1234!", invite_token=invite_body["token"])
     assert bob.status_code == 201
     assert bob.json()["role"] == "manager"
 

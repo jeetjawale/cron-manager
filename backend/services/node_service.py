@@ -1,6 +1,8 @@
 import ipaddress
 import re
 
+from config import Config
+
 from services.executor import (
     MissingFieldEncryptionKeyError,
     encrypt_field,
@@ -117,6 +119,10 @@ def load_node_payload(data, existing=None):
     if existing is None:
         raw_password = str(data.get("password", "") or "").strip()
         payload["password"] = _normalize_password(raw_password)
+        if payload["password"] and not ssh_key_path and not Config.DEBUG:
+            raise NodeValidationError(
+                "password-based remote nodes are only allowed when DEBUG=true; use an SSH key path"
+            )
         if not payload["password"] and not ssh_key_path:
             raise NodeValidationError("either a password or SSH key path is required")
         return payload
@@ -127,6 +133,10 @@ def load_node_payload(data, existing=None):
     else:
         payload["password"] = existing["password"]
 
+    if payload["password"] and not ssh_key_path and not Config.DEBUG:
+        raise NodeValidationError(
+            "password-based remote nodes are only allowed when DEBUG=true; use an SSH key path"
+        )
     if not payload["password"] and not ssh_key_path:
         raise NodeValidationError("either a password or SSH key path is required")
 

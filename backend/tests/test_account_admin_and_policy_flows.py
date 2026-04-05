@@ -178,7 +178,7 @@ def test_user_delete_transfers_owned_resources_to_admin(api):
             "port": 22,
             "username": "root",
             "password": "",
-            "ssh_key_path": "",
+            "ssh_key_path": "/tmp/alice-node-key",
         },
         token=alice_token,
     )

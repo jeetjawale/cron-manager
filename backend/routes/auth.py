@@ -24,6 +24,7 @@ from services.auth_tokens import (
     revoke_refresh_token,
     rotate_refresh_token,
 )
+from services.notifier import notify_user
 from services.sample_jobs import seed_sample_jobs
 from services.security import (
     consume_invite,
@@ -147,6 +148,40 @@ def _clear_refresh_cookie(response):
     )
 
 
+def _resolve_registration_role(invite_token, bootstrap_token):
+    conn = get_connection()
+    try:
+        user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    finally:
+        conn.close()
+
+    if user_count == 0:
+        expected_bootstrap = Config.INITIAL_ADMIN_BOOTSTRAP_TOKEN
+        if not expected_bootstrap:
+            return None, None, (
+                jsonify(
+                    {
+                        "error": (
+                            "Initial admin bootstrap is disabled. Configure "
+                            "INITIAL_ADMIN_BOOTSTRAP_TOKEN and register with bootstrap_token."
+                        )
+                    }
+                ),
+                403,
+            )
+        if bootstrap_token != expected_bootstrap:
+            return None, None, (
+                jsonify({"error": "Valid bootstrap_token is required for the initial admin account"}),
+                403,
+            )
+        return "admin", None, None
+
+    invite = consume_invite(invite_token) if invite_token else None
+    if invite_token and not invite:
+        return None, None, (jsonify({"error": "Invite token is invalid or expired"}), 400)
+    return (invite["role"] if invite else "user"), invite, None
+
+
 @auth_bp.route("/register", methods=["POST"])
 def register():
     ip = _get_ip()
@@ -157,6 +192,7 @@ def register():
     username = d.get("username", "").strip()
     password = d.get("password", "").strip()
     invite_token = d.get("invite_token", "").strip()
+    bootstrap_token = d.get("bootstrap_token", "").strip()
 
     if not username or not password:
         return jsonify({"error": "Username and password required"}), 400
@@ -184,16 +220,10 @@ def register():
         conn.close()
         return jsonify({"error": "Too many registrations. Try again in 10 minutes."}), 429
 
-    user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    invite = None
-    if user_count == 0:
-        role = "admin"
-    else:
-        invite = consume_invite(invite_token) if invite_token else None
-        if invite_token and not invite:
-            conn.close()
-            return jsonify({"error": "Invite token is invalid or expired"}), 400
-        role = invite["role"] if invite else "user"
+    role, invite, registration_error = _resolve_registration_role(invite_token, bootstrap_token)
+    if registration_error:
+        conn.close()
+        return registration_error
 
     conn.execute(
         "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
@@ -225,7 +255,11 @@ def register():
         actor=dict(new_user),
         target_id=new_user["id"],
         target_name=username,
-        details={"role": role, "invite_id": invite["id"] if invite else None},
+        details={
+            "role": role,
+            "invite_id": invite["id"] if invite else None,
+            "bootstrap_admin": role == "admin" and invite is None,
+        },
     )
     response.status_code = 201
     return response
@@ -763,6 +797,21 @@ def request_password_reset():
     if not user:
         return jsonify({"message": "If the account exists, a reset token has been generated"})
     raw_token, _ = issue_password_reset_token(user["id"])
+    delivered = False
+    if not Config.PASSWORD_RESET_DEBUG_TOKENS:
+        try:
+            notify_user(
+                (
+                    "CronManager password reset\n\n"
+                    f"Username: {user['username']}\n"
+                    f"Reset token: {raw_token}\n\n"
+                    "Use this token in the password reset form before it expires."
+                ),
+                user,
+            )
+            delivered = True
+        except Exception:
+            delivered = False
     record_audit_event(
         "user.password_reset_requested",
         "user",
@@ -770,10 +819,64 @@ def request_password_reset():
         target_id=user["id"],
         target_name=user["username"],
     )
-    payload = {"message": "Password reset token generated"}
+    payload = {
+        "message": (
+            "Password reset token generated"
+            if Config.PASSWORD_RESET_DEBUG_TOKENS
+            else "If the account exists, a reset token has been issued"
+        ),
+        "delivery": "debug" if Config.PASSWORD_RESET_DEBUG_TOKENS else ("notified" if delivered else "unavailable"),
+    }
     if Config.PASSWORD_RESET_DEBUG_TOKENS:
         payload["reset_token"] = raw_token
     return jsonify(payload)
+
+
+@auth_bp.route("/users/<int:uid>/password-reset", methods=["POST"])
+@auth_required()
+def admin_issue_password_reset(uid):
+    user = get_current_user()
+    if not user or not request_has_permission(user, "manage_users"):
+        return jsonify({"error": "Permission denied"}), 403
+
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    conn.close()
+    if not row:
+        return jsonify({"error": "User not found"}), 404
+
+    target = dict(row)
+    raw_token, _ = issue_password_reset_token(target["id"])
+    delivered = False
+    try:
+        notify_user(
+            (
+                "CronManager password reset\n\n"
+                f"Username: {target['username']}\n"
+                f"Reset token: {raw_token}\n\n"
+                "Use this token in the password reset form before it expires."
+            ),
+            target,
+        )
+        delivered = True
+    except Exception:
+        delivered = False
+
+    record_audit_event(
+        "user.password_reset_issued_by_admin",
+        "user",
+        actor=user,
+        target_id=target["id"],
+        target_name=target["username"],
+        details={"delivered": delivered},
+    )
+    return jsonify(
+        {
+            "message": "Password reset issued",
+            "delivery": "notified" if delivered else "manual",
+            "reset_token": raw_token,
+        }
+    )
 
 
 @auth_bp.route("/password-reset/confirm", methods=["POST"])

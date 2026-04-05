@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -24,6 +25,77 @@ log = logging.getLogger(__name__)
 
 def _utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _load_ssh_target(job):
+    connect_args = {
+        "hostname": job.get("ssh_host", ""),
+        "port": int(job.get("ssh_port") or 22),
+        "username": job.get("ssh_user", ""),
+    }
+    key_path = job.get("ssh_key_path", "")
+    password = decrypt_field(job.get("ssh_password", ""))
+
+    node_id = job.get("node_id")
+    if node_id:
+        conn = get_connection()
+        node = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+        conn.close()
+        if node:
+            node = dict(node)
+            connect_args["hostname"] = node.get("host", "")
+            connect_args["port"] = int(node.get("port") or 22)
+            connect_args["username"] = node.get("username", "")
+            key_path = node.get("ssh_key_path", "")
+            password = decrypt_field(node.get("password", ""))
+
+    return connect_args, key_path, password
+
+
+def _run_ssh_with_system_client(job, triggered_by, queue_id=None):
+    job_id = job["id"]
+    started_at = _utc_now_iso()
+    connect_args, key_path, _password = _load_ssh_target(job)
+    timeout = int(job.get("timeout_seconds") or 30) or 30
+    remote_command = f"sh -lc {shlex.quote(job.get('command', ''))}"
+    ssh_command = [
+        "ssh",
+        "-i",
+        key_path,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "IdentityAgent=none",
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        "-o",
+        f"ConnectTimeout={min(timeout, 10)}",
+        "-p",
+        str(connect_args["port"]),
+        f'{connect_args["username"]}@{connect_args["hostname"]}',
+        remote_command,
+    ]
+    emit_log(
+        job_id,
+        {
+            "type": "stdout",
+            "data": (
+                f"→ SSH {connect_args['username']}@{connect_args['hostname']}:"
+                f"{connect_args['port']} [system ssh]\n"
+            ),
+        },
+    )
+    exec_result = run_monitored_subprocess(
+        job_id,
+        ssh_command,
+        timeout=timeout,
+        queue_id=queue_id,
+    )
+    return _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout)
 
 
 def run_monitored_subprocess(
@@ -429,96 +501,25 @@ def run_http(job, triggered_by, queue_id=None):
 
 
 def run_ssh(job, triggered_by, queue_id=None):
-    del queue_id
+    connect_args, key_path, password = _load_ssh_target(job)
+    if key_path:
+        return _run_ssh_with_system_client(job, triggered_by, queue_id=queue_id)
+    del connect_args, password
     job_id = job["id"]
     started_at = _utc_now_iso()
-    stdout_buf = []
-
-    try:
-        import paramiko
-
-        client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-
-        connect_args = {
-            "hostname": job.get("ssh_host", ""),
-            "port": int(job.get("ssh_port") or 22),
-            "username": job.get("ssh_user", ""),
-            "timeout": int(job.get("timeout_seconds") or 30) or 30,
-        }
-
-        key_path = job.get("ssh_key_path", "")
-        password = decrypt_field(job.get("ssh_password", ""))
-
-        node_id = job.get("node_id")
-        if node_id:
-            conn = get_connection()
-            node = conn.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
-            conn.close()
-            if node:
-                node = dict(node)
-                connect_args["hostname"] = node.get("host", "")
-                connect_args["port"] = int(node.get("port") or 22)
-                connect_args["username"] = node.get("username", "")
-                key_path = node.get("ssh_key_path", "")
-                password = decrypt_field(node.get("password", ""))
-
-        if key_path:
-            connect_args["key_filename"] = key_path
-        elif password:
-            connect_args["password"] = password
-
-        emit_log(
-            job_id,
-            {
-                "type": "stdout",
-                "data": (
-                    f"→ SSH {connect_args['username']}@{connect_args['hostname']}:"
-                    f"{connect_args['port']}\n"
-                ),
-            },
-        )
-
-        client.connect(**connect_args)
-        _stdin, stdout, stderr_stream = client.exec_command(job.get("command", ""))
-
-        for line in stdout:
-            stdout_buf.append(line)
-            emit_log(job_id, {"type": "stdout", "data": line})
-
-        stderr_buf = "".join(stderr_stream.readlines())
-        exit_code = stdout.channel.recv_exit_status()
-        client.close()
-
-        if stderr_buf:
-            emit_log(job_id, {"type": "stderr", "data": stderr_buf})
-
-        result = {
-            "job_id": job_id,
-            "started_at": started_at,
-            "ended_at": _utc_now_iso(),
-            "exit_code": exit_code,
-            "stdout": "".join(stdout_buf),
-            "stderr": stderr_buf,
-            "cpu_used": 0,
-            "mem_used": 0,
-            "triggered_by": triggered_by,
-        }
-    except Exception as exc:
-        msg = str(exc)
-        emit_log(job_id, {"type": "stderr", "data": msg})
-        result = {
-            "job_id": job_id,
-            "started_at": started_at,
-            "ended_at": _utc_now_iso(),
-            "exit_code": -1,
-            "stdout": "",
-            "stderr": msg,
-            "cpu_used": 0,
-            "mem_used": 0,
-            "triggered_by": triggered_by,
-        }
-
+    message = "SSH key path is required for remote SSH execution; password-based SSH is no longer supported"
+    emit_log(job_id, {"type": "stderr", "data": message})
+    result = {
+        "job_id": job_id,
+        "started_at": started_at,
+        "ended_at": _utc_now_iso(),
+        "exit_code": -1,
+        "stdout": "",
+        "stderr": message,
+        "cpu_used": 0,
+        "mem_used": 0,
+        "triggered_by": triggered_by,
+    }
     emit_log(job_id, {"type": "done", "exit_code": result["exit_code"]})
     save_and_notify(job, result)
     return result

@@ -1,6 +1,7 @@
 import logging
 import os
 import time as _time
+import uuid
 
 from config import Config, log_runtime_warnings, validate_runtime
 
@@ -94,6 +95,7 @@ def check_if_token_revoked(jwt_header, jwt_payload):
 @app.before_request
 def _mark_request_start():
     g._request_started_at = _time.time()
+    g.request_id = flask_request.headers.get("X-Request-Id") or uuid.uuid4().hex
 
 
 @app.after_request
@@ -105,8 +107,11 @@ def _log_request(response):
         actor = get_request_user()
     except Exception:
         actor = None
+    request_id = getattr(g, "request_id", "-")
+    response.headers["X-Request-Id"] = request_id
     log.info(
-        'request method=%s path="%s" status=%s duration_ms=%s remote="%s" user="%s"',
+        'request_id=%s method=%s path="%s" status=%s duration_ms=%s remote="%s" user="%s"',
+        request_id,
         flask_request.method,
         flask_request.path,
         response.status_code,
@@ -124,6 +129,8 @@ def health():
     running_queue = 0
     runner_pending = 0
     runner_running = 0
+    oldest_pending_queue_seconds = 0
+    oldest_runner_pending_seconds = 0
     heartbeats = {}
     try:
         conn = _get_conn()
@@ -139,6 +146,22 @@ def health():
         runner_running = conn.execute(
             "SELECT COUNT(*) FROM runner_tasks WHERE status='running'"
         ).fetchone()[0]
+        oldest_pending_row = conn.execute(
+            """
+            SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at)))
+            FROM execution_queue
+            WHERE status='pending'
+            """
+        ).fetchone()
+        oldest_runner_pending_row = conn.execute(
+            """
+            SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at)))
+            FROM runner_tasks
+            WHERE status='pending'
+            """
+        ).fetchone()
+        oldest_pending_queue_seconds = int(oldest_pending_row[0] or 0)
+        oldest_runner_pending_seconds = int(oldest_runner_pending_row[0] or 0)
         rows = conn.execute(
             """
             SELECT process_type, COUNT(*) AS active
@@ -163,6 +186,8 @@ def health():
             "running": running_queue,
             "runner_pending": runner_pending,
             "runner_running": runner_running,
+            "oldest_pending_seconds": oldest_pending_queue_seconds,
+            "oldest_runner_pending_seconds": oldest_runner_pending_seconds,
         },
         "services": {
             "api": heartbeats.get("api", 0),
@@ -170,6 +195,11 @@ def health():
             "scheduler": heartbeats.get("scheduler", 0),
             "runner": heartbeats.get("runner", 0),
         },
+        "stale_services": [
+            service
+            for service in ("worker", "scheduler", "runner")
+            if heartbeats.get(service, 0) == 0
+        ],
     }, 200 if db_ok else 503
 
 
@@ -197,6 +227,16 @@ def metrics():
             "queue_running": conn.execute(
                 "SELECT COUNT(*) FROM execution_queue WHERE status='running'"
             ).fetchone()[0],
+            "queue_oldest_pending_seconds": int(
+                conn.execute(
+                    """
+                    SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at)))
+                    FROM execution_queue
+                    WHERE status='pending'
+                    """
+                ).fetchone()[0]
+                or 0
+            ),
             "pipeline_runs_last_24h": conn.execute(
                 """
                 SELECT COUNT(*) FROM pipeline_runs
@@ -209,6 +249,16 @@ def metrics():
             "runner_tasks_running": conn.execute(
                 "SELECT COUNT(*) FROM runner_tasks WHERE status='running'"
             ).fetchone()[0],
+            "runner_tasks_oldest_pending_seconds": int(
+                conn.execute(
+                    """
+                    SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at)))
+                    FROM runner_tasks
+                    WHERE status='pending'
+                    """
+                ).fetchone()[0]
+                or 0
+            ),
             "worker_heartbeats": conn.execute(
                 """
                 SELECT COUNT(*) FROM process_heartbeats

@@ -14,6 +14,9 @@ ROOT_DIR = BACKEND_DIR.parent
 TEST_PORT = int(os.getenv("TEST_PORT", "5001"))
 BASE_URL = f"http://127.0.0.1:{TEST_PORT}"
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "").strip()
+TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN = os.getenv(
+    "TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN", "example-test-bootstrap-token"
+)
 
 
 def _require_test_database_url():
@@ -72,6 +75,7 @@ def server_env():
             "JWT_SECRET_KEY": "example-test-jwt-secret",
             "FIELD_ENCRYPT_KEY": "example-test-field-key",
             "FRONTEND_URL": "http://localhost:5173",
+            "INITIAL_ADMIN_BOOTSTRAP_TOKEN": TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN,
         }
     )
     return env
@@ -140,10 +144,14 @@ def api(server):
         def delete(self, path, token=None):
             return self.request("DELETE", path, token=token)
 
-        def register(self, username, password, invite_token=None):
+        def register(self, username, password, invite_token=None, bootstrap_token=None):
             payload = {"username": username, "password": password}
             if invite_token:
                 payload["invite_token"] = invite_token
+            if bootstrap_token is None:
+                bootstrap_token = TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN
+            if bootstrap_token:
+                payload["bootstrap_token"] = bootstrap_token
             return self.post_json("/api/auth/register", payload)
 
         def login(self, username, password):

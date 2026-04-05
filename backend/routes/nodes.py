@@ -226,26 +226,9 @@ def test_node(nid):
         if node.get("ssh_key_path"):
             _test_node_with_system_ssh(node)
         else:
-            import paramiko
-            from services.executor import decrypt_field
-
-            client = paramiko.SSHClient()
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-
-            connect_args = {
-                "hostname": node["host"],
-                "port": node["port"],
-                "username": node["username"],
-                "timeout": 10,
-                "banner_timeout": 10,
-                "auth_timeout": 10,
-                "password": decrypt_field(node["password"]),
-                "allow_agent": False,
-                "look_for_keys": False,
-            }
-
-            client.connect(**connect_args)
-            client.close()
+            raise RuntimeError(
+                "SSH key path is required for remote node testing; password-based SSH is no longer supported"
+            )
         record_audit_event(
             "node.connection_tested",
             "node",

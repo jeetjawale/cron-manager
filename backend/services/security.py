@@ -5,6 +5,16 @@ from datetime import datetime, timedelta, timezone
 
 from models.database import get_connection
 
+COMMON_PASSWORDS = {
+    "password",
+    "password123",
+    "admin123",
+    "qwerty123",
+    "letmein",
+    "welcome123",
+    "changeme",
+}
+
 
 def _utc_now():
     return datetime.now(timezone.utc)
@@ -24,8 +34,12 @@ def _hash_secret(value):
 
 def validate_password(password):
     value = password or ""
-    if len(value) < 7:
-        return "Password must be at least 7 characters"
+    if len(value) < 8:
+        return "Password must be at least 8 characters"
+    if value.lower() in COMMON_PASSWORDS:
+        return "Password is too common"
+    if not any(ch.islower() for ch in value):
+        return "Password must include a lowercase letter"
     if not any(ch.isupper() for ch in value):
         return "Password must include an uppercase letter"
     if not any(ch.isdigit() for ch in value):

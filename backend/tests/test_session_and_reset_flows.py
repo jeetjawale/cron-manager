@@ -1,4 +1,5 @@
 import requests
+from conftest import TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN
 
 
 def _new_session_client(base_url):
@@ -110,7 +111,11 @@ def test_revoking_one_session_only_blocks_that_refresh_token(api):
     bootstrap = _new_session_client(api.base_url)
     registered = bootstrap.post_json(
         "/api/auth/register",
-        {"username": "admin", "password": "Admin123!"},
+        {
+            "username": "admin",
+            "password": "Admin123!",
+            "bootstrap_token": TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN,
+        },
     )
     assert registered.status_code == 201
     bootstrap_token = registered.json()["token"]
@@ -178,3 +183,33 @@ def test_password_change_forces_logout_across_multiple_protected_routes(api):
 
     refresh_after = api.post_json("/api/auth/refresh", {})
     assert refresh_after.status_code == 401
+
+
+def test_admin_can_issue_password_reset_for_another_user(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    user = api.register("alice", "Alice123!")
+    assert user.status_code == 201
+
+    users = api.get("/api/auth/users", token=admin_token)
+    assert users.status_code == 200
+    alice_id = next(row["id"] for row in users.json() if row["username"] == "alice")
+
+    issued = api.post_json(f"/api/auth/users/{alice_id}/password-reset", {}, token=admin_token)
+    assert issued.status_code == 200
+    assert issued.json()["message"] == "Password reset issued"
+    reset_token = issued.json()["reset_token"]
+
+    confirm = api.post_json(
+        "/api/auth/password-reset/confirm",
+        {"token": reset_token, "new_password": "Alice456!"},
+    )
+    assert confirm.status_code == 200
+
+    old_login = api.login("alice", "Alice123!")
+    assert old_login.status_code == 401
+
+    new_login = api.login("alice", "Alice456!")
+    assert new_login.status_code == 200

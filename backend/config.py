@@ -46,6 +46,7 @@ class Config:
     TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
     DEBUG = _env_bool("DEBUG", True)
     PASSWORD_RESET_DEBUG_TOKENS = _env_bool("PASSWORD_RESET_DEBUG_TOKENS", DEBUG) or DEBUG
+    INITIAL_ADMIN_BOOTSTRAP_TOKEN = os.getenv("INITIAL_ADMIN_BOOTSTRAP_TOKEN", "").strip()
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "example-jwt-secret-do-not-use-in-production")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(minutes=int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "15")))

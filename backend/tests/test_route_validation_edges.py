@@ -50,7 +50,7 @@ def test_node_port_validation(api):
             "port": 22,
             "username": "root",
             "password": "",
-            "ssh_key_path": "",
+            "ssh_key_path": "/tmp/test-node-key",
         },
         token=token,
     )
@@ -110,6 +110,57 @@ def test_backup_import_requires_jobs_list(api):
     invalid = api.post_json("/api/backup/import", {"jobs": {}}, token=token)
     assert invalid.status_code == 400
     assert "Invalid backup format" in invalid.json()["error"]
+
+
+def test_backup_import_rejects_secret_bearing_payloads(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    invalid = api.post_json(
+        "/api/backup/import",
+        {
+            "jobs": [
+                {
+                    "name": "Unsafe Import",
+                    "command": "echo nope",
+                    "job_type": "shell",
+                    "env_vars": "{\"API_KEY\":\"secret\"}",
+                }
+            ]
+        },
+        token=token,
+    )
+    assert invalid.status_code == 200
+    assert invalid.json()["imported"] == 0
+    assert "raw env_vars" in invalid.json()["errors"][0]
+
+
+def test_initial_admin_requires_explicit_bootstrap_token(api):
+    rejected = api.register("admin", "Admin123!", bootstrap_token="wrong-token")
+    assert rejected.status_code == 403
+    assert "bootstrap_token" in rejected.json()["error"]
+
+
+def test_password_based_node_is_rejected_in_production_runtime(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    created = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Password Node",
+            "host": "127.0.0.1",
+            "port": 22,
+            "username": "root",
+            "password": "secret",
+            "ssh_key_path": "",
+        },
+        token=token,
+    )
+    assert created.status_code == 400
+    assert "SSH key path" in created.json()["error"] or "password-based remote nodes" in created.json()["error"]
 
 
 def test_analytics_scope_applies_to_recent_failures_and_sparkline(api):

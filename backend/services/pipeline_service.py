@@ -76,7 +76,7 @@ def load_pipeline_payload(data, existing=None, conn=None):
     return {
         "name": name,
         "steps": json.dumps(steps),
-        "enabled": _as_boolish(data.get("enabled", 1), "enabled"),
+        "enabled": int(_as_boolish(data.get("enabled", 1), "enabled")),
     }
 
 
@@ -86,7 +86,13 @@ def serialize_pipeline(pipeline):
 
 def pipeline_audit_details(pipeline):
     item = serialize_pipeline(pipeline)
-    steps = json.loads(item.get("steps") or "[]") if item else []
+    steps_value = item.get("steps") if item else []
+    if isinstance(steps_value, str):
+        steps = json.loads(steps_value or "[]")
+    elif isinstance(steps_value, list):
+        steps = steps_value
+    else:
+        steps = []
     return {
         "enabled": bool(item.get("enabled")) if item else False,
         "steps": len(steps),
