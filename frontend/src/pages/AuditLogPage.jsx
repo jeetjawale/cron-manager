@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { getAuditLogs } from "../api";
 import { useAuth } from "../context/useAuth";
+import { formatLocalDateTime } from "../lib/time";
 
 const actionLabel = (action) =>
   (action || "unknown")
@@ -10,8 +11,9 @@ const actionLabel = (action) =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" / ");
 
-const summarizeDetails = (details) => {
+const summarizeDetails = (action, details) => {
   if (!details || typeof details !== "object" || !Object.keys(details).length) {
+    if (action?.startsWith("auth.")) return "Session activity";
     return "No extra details";
   }
 
@@ -39,22 +41,14 @@ const summarizeDetails = (details) => {
 };
 
 const formatTimestamp = (value) => {
-  if (!value) return "Unknown time";
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const withZone = /([zZ]|[+-]\d{2}:\d{2})$/.test(normalized)
-    ? normalized
-    : `${normalized}Z`;
-  const parsed = new Date(withZone);
-  return Number.isNaN(parsed.getTime())
-    ? value
-    : parsed.toLocaleString([], {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
+  return formatLocalDateTime(value, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 };
 
 export default function AuditLogPage() {
@@ -183,7 +177,7 @@ export default function AuditLogPage() {
                   {entry.target_name || entry.target_type}
                 </div>
                 <div style={{ fontSize: 11.5, color: "var(--t3)", marginTop: 4 }}>
-                  {summarizeDetails(entry.details)}
+                  {summarizeDetails(entry.action, entry.details)}
                 </div>
               </div>
 

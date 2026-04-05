@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getPipelines, createPipeline, updatePipeline,
          deletePipeline, runPipeline, getPipelineRuns, getJobs, cancelPipelineRun } from '../api'
 import { EmptyState, ModalShell } from '../components/AppUI'
+import { formatLocalDateTime } from "../lib/time";
 
 export default function PipelinesPage() {
   const [pipelines, setPipelines] = useState([])
@@ -214,7 +215,7 @@ export default function PipelinesPage() {
                         <div style={{ width:7, height:7, borderRadius:'50%',
                           background: statusColor(run.status), flexShrink:0 }}/>
                         <span style={{ fontFamily:"'JetBrains Mono',monospace", fontSize:11, color:'var(--t3)' }}>
-                          {new Date(run.started_at).toLocaleString([],
+                          {formatLocalDateTime(run.started_at,
                             { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}
                         </span>
                         <span className={`badge ${run.status==='success'?'b-green':run.status==='failed'?'b-red':'b-amber'}`}>

@@ -10,6 +10,7 @@ import {
   revokeSession,
   updateNotificationSettings,
 } from '../api'
+import { formatLocalDateTime } from "../lib/time";
 
 export default function AccountPage() {
   const { user, role, logout } = useAuth()
@@ -257,7 +258,7 @@ export default function AccountPage() {
             <div key={key.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600 }}>{key.name}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>{key.key_prefix}… · created {new Date(key.created_at).toLocaleString()}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>{key.key_prefix}… · created {formatLocalDateTime(key.created_at)}</div>
               </div>
               <button className="btn-ico" onClick={async () => { await revokeApiKey(key.id); reloadSecurity() }} title="Revoke key">✕</button>
             </div>
@@ -278,7 +279,7 @@ export default function AccountPage() {
             <div key={session.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600 }}>Session #{session.id}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>created {new Date(session.created_at).toLocaleString()}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>created {formatLocalDateTime(session.created_at)}</div>
               </div>
               {!session.revoked_at && <button className="btn-ico" onClick={async () => { await revokeSession(session.id); reloadSecurity() }} title="Revoke session">✕</button>}
             </div>

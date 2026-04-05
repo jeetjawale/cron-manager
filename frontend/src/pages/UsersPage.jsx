@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createInvite, deleteUser, getInvites, getUsers, revokeInvite, updateUserRole } from "../api";
 import { useAuth } from "../context/useAuth";
+import { formatLocalDate, formatLocalDateTime } from "../lib/time";
 
 const ROLES = ["admin", "manager", "user"];
 
@@ -312,7 +313,7 @@ export default function UsersPage() {
               </span>
               <span style={{ fontSize: 12.5, color: "var(--t2)" }}>{invite.email || invite.note || "Unlabeled invite"}</span>
               <span style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--t3)" }}>
-                expires {new Date(invite.expires_at).toLocaleString()}
+                expires {formatLocalDateTime(invite.expires_at)}
               </span>
               <button className="btn-ico" onClick={() => handleInviteRevoke(invite.id)} title="Revoke invite">✕</button>
             </div>
@@ -397,7 +398,7 @@ export default function UsersPage() {
                   </div>
                   <div style={{ fontSize: 11.5, color: "var(--t3)" }}>
                     Joined{" "}
-                    {new Date(u.created_at).toLocaleDateString([], {
+                    {formatLocalDate(u.created_at, {
                       month: "short",
                       day: "numeric",
                       year: "numeric",

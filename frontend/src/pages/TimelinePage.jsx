@@ -1,36 +1,79 @@
 import { useEffect, useState } from "react";
 import { getJobs } from "../api";
 import { EmptyState } from "../components/AppUI";
+import { formatLocalTime } from "../lib/time";
 
-function nextRuns(expr, n = 60) {
-  try {
-    const [mn, hr, dom, mo, dw] = expr.split(" ");
-    const out = [],
-      t = new Date();
-    t.setSeconds(0, 0);
-    for (let i = 0; i < 1440 && out.length < n; i++) {
-      t.setMinutes(t.getMinutes() + 1);
-      const matchMin =
-        mn === "*" || mn.split(",").map(Number).includes(t.getMinutes());
-      const matchHr =
-        hr === "*" || hr.split(",").map(Number).includes(t.getHours());
-      const matchDom =
-        dom === "*" || dom.split(",").map(Number).includes(t.getDate());
-      const matchMo =
-        mo === "*" ||
-        mo
-          .split(",")
-          .map(Number)
-          .includes(t.getMonth() + 1);
-      const matchDow =
-        dw === "*" || dw.split(",").map(Number).includes(t.getDay());
-      if (matchMin && matchHr && matchDom && matchMo && matchDow)
-        out.push(new Date(t));
+function parseCronPart(part, min, max) {
+  if (!part || part === "*") return null;
+
+  const values = new Set();
+  for (const segment of part.split(",")) {
+    const [base, stepToken] = segment.split("/");
+    const step = stepToken ? Number(stepToken) : 1;
+    if (!Number.isInteger(step) || step <= 0) return null;
+
+    let start = min;
+    let end = max;
+    if (base && base !== "*") {
+      if (base.includes("-")) {
+        const [rangeStart, rangeEnd] = base.split("-").map(Number);
+        if (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd)) {
+          return null;
+        }
+        start = rangeStart;
+        end = rangeEnd;
+      } else {
+        const value = Number(base);
+        if (!Number.isInteger(value)) return null;
+        start = value;
+        end = value;
+      }
     }
-    return out;
-  } catch {
-    return [];
+
+    if (start < min || end > max || start > end) return null;
+    for (let value = start; value <= end; value += step) values.add(value);
   }
+
+  return values;
+}
+
+function parseCronExpression(expr) {
+  const parts = (expr || "").trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+
+  const [mn, hr, dom, mo, dw] = parts;
+  return {
+    minute: parseCronPart(mn, 0, 59),
+    hour: parseCronPart(hr, 0, 23),
+    dayOfMonth: parseCronPart(dom, 1, 31),
+    month: parseCronPart(mo, 1, 12),
+    dayOfWeek: parseCronPart(dw, 0, 6),
+  };
+}
+
+function matchesPart(set, value) {
+  return !set || set.has(value);
+}
+
+function nextRunsInLocalDay(expr, dayStart) {
+  const cron = parseCronExpression(expr);
+  if (!cron) return [];
+
+  const out = [];
+  for (let i = 0; i < 1440; i++) {
+    const current = new Date(dayStart);
+    current.setMinutes(i, 0, 0);
+    if (
+      matchesPart(cron.minute, current.getMinutes()) &&
+      matchesPart(cron.hour, current.getHours()) &&
+      matchesPart(cron.dayOfMonth, current.getDate()) &&
+      matchesPart(cron.month, current.getMonth() + 1) &&
+      matchesPart(cron.dayOfWeek, current.getDay())
+    ) {
+      out.push(current);
+    }
+  }
+  return out;
 }
 
 const PALETTE = [
@@ -56,16 +99,19 @@ export default function TimelinePage() {
   }, []);
 
   const start = new Date(now);
-  start.setMinutes(0, 0, 0);
+  start.setHours(0, 0, 0, 0);
   const end = new Date(start);
-  end.setHours(end.getHours() + 24);
+  end.setDate(end.getDate() + 1);
   const total = end - start;
   const nowPct = Math.min(100, ((now - start) / total) * 100);
   const active = jobs.filter((j) => j.enabled);
 
   const marks = Array.from({ length: 7 }, (_, i) => {
-    const h = (start.getHours() + i * 4) % 24;
-    return { h: `${h}:00`, pct: ((i * 4) / 24) * 100 };
+    const hour = i === 6 ? 24 : i * 4;
+    return {
+      h: `${String(hour % 24).padStart(2, "0")}:00`,
+      pct: (hour / 24) * 100,
+    };
   });
 
   return (
@@ -77,7 +123,7 @@ export default function TimelinePage() {
             <p className="page-subtitle">
               24-hour schedule view for active jobs. Right now it is{" "}
               <span style={{ fontFamily: "'JetBrains Mono',monospace" }}>
-                {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                {formatLocalTime(now, { hour: "2-digit", minute: "2-digit" })}
               </span>
               {" "}with {active.length} enabled jobs in the lane map.
             </p>
@@ -143,7 +189,7 @@ export default function TimelinePage() {
 
               {active.map((job, ji) => {
                 const col = PALETTE[ji % PALETTE.length];
-                const runs = nextRuns(job.cron_expr);
+                const runs = nextRunsInLocalDay(job.cron_expr, start);
                 return (
                   <div
                     key={job.id}
@@ -213,13 +259,16 @@ export default function TimelinePage() {
                         return (
                           <div
                             key={i}
-                            title={r.toLocaleTimeString()}
+                            title={formatLocalTime(r, {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
                             style={{
                               position: "absolute",
                               top: "50%",
                               left: `${pct}%`,
                               transform: "translate(-50%,-50%)",
-                              width: 6,
+                              width: runs.length > 240 ? 2 : 4,
                               height: 18,
                               borderRadius: 3,
                               background: col,

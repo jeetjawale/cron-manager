@@ -1,25 +1,15 @@
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
 import { useAuth } from "../context/useAuth";
 import {
-  getJobs,
-  deleteJob,
-  toggleJob,
-  runJobNow,
   getBadgeUrl,
-  generateWebhook,
-  revokeWebhook,
-  bulkAction,
-  getAllTags,
 } from "../api";
 import { EmptyState } from "../components/AppUI";
 import JobModal from "../components/JobModal";
 import LiveLog from "../components/LiveLog";
+import useJobsResource from "../hooks/useJobsResource";
 
 export default function JobsPage() {
   const { role, user } = useAuth();
-  const [jobs, setJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState(null);
   const [running, setRunning] = useState({});
@@ -28,38 +18,28 @@ export default function JobsPage() {
   const [selected, setSelected] = useState(new Set());
   const [bulking, setBulking] = useState(false);
   const [activeTag, setActiveTag] = useState("");
-  const [allTags, setAllTags] = useState([]);
-
-  const load = useCallback(async () => {
-    try {
-      setError("");
-      const [jobsResponse, tagsResponse] = await Promise.all([
-        getJobs(activeTag),
-        getAllTags(),
-      ]);
-      setJobs(jobsResponse.data);
-      setAllTags(tagsResponse.data);
-    } catch (e) {
-      setError(
-        "Failed to load jobs: " + (e.response?.data?.error || e.message),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTag]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const {
+    jobs,
+    tags: allTags,
+    loading,
+    error,
+    load,
+    deleteEntry,
+    toggleEntry,
+    runEntry,
+    generateHook,
+    revokeHook,
+    bulk,
+  } = useJobsResource(activeTag);
 
   const del = async (id) => {
     if (!confirm("Delete job?")) return;
-    await deleteJob(id);
+    await deleteEntry(id);
     load();
   };
 
   const toggle = async (id) => {
-    await toggleJob(id);
+    await toggleEntry(id);
     load();
   };
 
@@ -77,7 +57,7 @@ export default function JobsPage() {
     setRunning((state) => ({ ...state, [job.id]: true }));
     setLiveLog(job.id);
     try {
-      await runJobNow(job.id);
+      await runEntry(job.id);
     } catch (e) {
       alert("Run failed: " + (e.response?.data?.error || e.message));
     }
@@ -99,8 +79,8 @@ export default function JobsPage() {
 
   const genWebhook = async (job) => {
     try {
-      const response = await generateWebhook(job.id);
-      const url = getWebhookUrl(response.data.webhook_secret);
+      const secret = await generateHook(job.id);
+      const url = getWebhookUrl(secret);
       navigator.clipboard.writeText(url);
       alert(
         `Webhook URL copied!\n\n${url}\n\nTrigger with:\ncurl -X POST "${url}"`,
@@ -114,7 +94,7 @@ export default function JobsPage() {
   const revokeWH = async (job) => {
     if (!confirm(`Revoke webhook for "${job.name}"?`)) return;
     try {
-      await revokeWebhook(job.id);
+      await revokeHook(job.id);
       load();
     } catch (e) {
       alert("Failed: " + e.message);
@@ -136,7 +116,7 @@ export default function JobsPage() {
     if (action === "delete" && !confirm(`Delete ${selected.size} jobs?`)) return;
     setBulking(true);
     try {
-      await bulkAction(action, [...selected]);
+      await bulk(action, [...selected]);
       setSelected(new Set());
       load();
     } catch (e) {

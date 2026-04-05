@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { searchExecutions } from '../api'
 import { EmptyState } from '../components/AppUI'
+import { formatLocalDateTime, parseDateValue } from "../lib/time";
 
 export default function ExecutionsPage() {
   const [logs, setLogs]       = useState([])
@@ -119,7 +120,7 @@ export default function ExecutionsPage() {
           const ok   = log.exit_code === 0
           const isOp = open === log.id
           const dur  = log.started_at && log.ended_at
-            ? ((new Date(log.ended_at) - new Date(log.started_at)) / 1000).toFixed(1) + 's'
+            ? ((parseDateValue(log.ended_at) - parseDateValue(log.started_at)) / 1000).toFixed(1) + 's'
             : '—'
 
           return (
@@ -145,7 +146,7 @@ export default function ExecutionsPage() {
                   <span style={{ fontWeight:500, fontSize:13 }}>{log.job_name}</span>
                   <span style={{ fontFamily:"'JetBrains Mono',monospace",
                     fontSize:11, color:'var(--t3)', marginLeft:8 }}>
-                    {new Date(log.started_at).toLocaleString([],
+                    {formatLocalDateTime(log.started_at,
                       { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}
                   </span>
                   {log.triggered_by !== 'scheduler' && (
