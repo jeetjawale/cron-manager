@@ -7,6 +7,7 @@ import {
 } from "react-router-dom";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { useAuth } from "./context/useAuth";
+import { formatLocalTime } from "./lib/time";
 
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const JobsPage = lazy(() => import("./pages/JobsPage"));
@@ -130,7 +131,7 @@ function Layout() {
 
         <div className="app-toolbar">
           <span className="app-clock">
-            {t.toLocaleTimeString([], {
+            {formatLocalTime(t, {
               hour: "2-digit",
               minute: "2-digit",
               second: "2-digit",

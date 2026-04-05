@@ -417,6 +417,11 @@ select.inp { cursor: pointer; }
   border: 1px solid rgba(106,169,255,.18);
 }
 
+.hero-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
 .hero-panel::after {
   content: '';
   position: absolute;
@@ -426,6 +431,8 @@ select.inp { cursor: pointer; }
   border-radius: 50%;
   background: rgba(63,140,255,.08);
   filter: blur(30px);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .metrics-grid {
