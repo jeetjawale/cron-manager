@@ -98,7 +98,7 @@ test-py-devdb:
 
 test-prod-smoke:
 	@test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required for test-prod-smoke" && exit 1)
-	cd $(BACKEND_DIR) && DEBUG=false RUN_SCHEDULER=false WORKER_MODE=external SHELL_RUNNER=docker ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=false UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=false COOKIE_SECURE=false FRONTEND_URL=http://localhost:5173 SKIP_SANDBOX_WARMUP=true DATABASE_URL="$$DATABASE_URL" JWT_SECRET_KEY="example-smoke-test-jwt-secret" FIELD_ENCRYPT_KEY="example-smoke-test-field-key" $(BACKEND_PYTHON) scripts/production_smoke_check.py
+	cd $(BACKEND_DIR) && DEBUG=false RUN_SCHEDULER=false WORKER_MODE=external SHELL_RUNNER=docker ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=false UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=false COOKIE_SECURE=false FRONTEND_URL=http://localhost:5173 SKIP_SANDBOX_WARMUP=true DATABASE_URL="$$DATABASE_URL" JWT_SECRET_KEY="example-smoke-test-jwt-secret-1234" FIELD_ENCRYPT_KEY="example-smoke-test-field-key" $(BACKEND_PYTHON) scripts/production_smoke_check.py
 
 test-prod-integration:
 	@test -n "$$TEST_DATABASE_URL" || (echo "TEST_DATABASE_URL is required for test-prod-integration" && exit 1)
