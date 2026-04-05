@@ -206,7 +206,6 @@ function NodeModal({ node, onClose, onSaved }) {
   const [host, setHost]               = useState(node?.host || '')
   const [port, setPort]               = useState(node?.port || 22)
   const [username, setUsername]       = useState(node?.username || 'root')
-  const [password, setPassword]       = useState(node?.password ? '********' : '') // Dummy text if it exists
   const [sshKeyPath, setSshKeyPath]   = useState(node?.ssh_key_path || '')
   
   const [authMode, setAuthMode]       = useState(node?.ssh_key_path ? 'key' : 'password')
@@ -234,22 +233,17 @@ function NodeModal({ node, onClose, onSaved }) {
       setFormError(hostError)
       return
     }
-    if (authMode === 'password' && !password.trim()) {
-      setFormError('Enter an SSH password or switch to Identity Key.')
-      return
-    }
     if (authMode === 'key' && !sshKeyPath.trim()) {
-      setFormError('Enter an SSH private key path or switch to Password.')
+      setFormError('Enter an SSH private key path.')
       return
     }
     setFormError('')
     setSaving(true)
     try {
-      const payloadPassword = password.trim() === '********' ? undefined : password.trim()
       const data = {
         name, host, port: Number(port), username,
-        password: authMode === 'password' ? payloadPassword : '',
-        ssh_key_path: authMode === 'key' ? sshKeyPath : ''
+        password: '',
+        ssh_key_path: sshKeyPath
       }
       node ? await updateNode(node.id, data) : await createNode(data)
       onSaved()
@@ -302,30 +296,20 @@ function NodeModal({ node, onClose, onSaved }) {
           </div>
 
           <div className="auth-panel">
+            <div className="result-banner info" style={{ marginBottom: 10 }}>
+              Remote nodes are SSH key only. Password-based SSH is no longer supported.
+            </div>
             <div className="auth-toggle-row">
-               <label className={`auth-toggle ${authMode==='password' ? 'active' : ''}`}>
-                 <input type="radio" value="password" checked={authMode==='password'} onChange={()=>setAuthMode('password')}/> Password
-               </label>
                <label className={`auth-toggle ${authMode==='key' ? 'active' : ''}`}>
                  <input type="radio" value="key" checked={authMode==='key'} onChange={()=>setAuthMode('key')}/> Identity Key
                </label>
             </div>
 
-            {authMode === 'password' ? (
-              <div>
-                <label className="lbl">SSH Password</label>
-                <input type="password" className="inp" value={password} onChange={e => setPassword(e.target.value)} placeholder="Sup3rSecr3t" />
-                {node?.password ? (
-                  <p className="form-hint">Enter a new password to overwrite the stored one, or leave as ******** to keep it.</p>
-                ) : (
-                  <p className="form-hint">Required for password-based SSH auth.</p>
-                )}
-              </div>
-            ) : (
+            {authMode === 'key' && (
               <div>
                 <label className="lbl">SSH Private Key Absolute Path</label>
                 <input className="inp" value={sshKeyPath} onChange={e => setSshKeyPath(e.target.value)} placeholder="/home/user/.ssh/id_rsa" />
-                <p className="form-hint">Use an absolute filesystem path available to the backend host.</p>
+                <p className="form-hint">Use an absolute filesystem path available to the backend host. This is the only supported auth mode for remote nodes.</p>
               </div>
             )}
           </div>

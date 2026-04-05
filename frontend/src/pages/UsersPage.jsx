@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createInvite, deleteUser, getInvites, getUsers, revokeInvite, updateUserRole } from "../api";
+import { createInvite, deleteUser, getInvites, getUsers, issueUserPasswordReset, revokeInvite, updateUserRole } from "../api";
 import { useAuth } from "../context/useAuth";
 import { formatLocalDate, formatLocalDateTime } from "../lib/time";
 
@@ -158,6 +158,18 @@ export default function UsersPage() {
     try {
       await revokeInvite(id);
       load();
+    } catch (e) {
+      alert(e.response?.data?.error || e.message);
+    }
+  };
+
+  const handlePasswordReset = async (uid, username) => {
+    try {
+      const r = await issueUserPasswordReset(uid);
+      const token = r.data.reset_token ? `\n\nReset token:\n${r.data.reset_token}` : "";
+      alert(
+        `Password reset issued for ${username}.\nDelivery: ${r.data.delivery || "manual"}${token}`,
+      );
     } catch (e) {
       alert(e.response?.data?.error || e.message);
     }
@@ -481,6 +493,27 @@ export default function UsersPage() {
                 {!isMe && (
                   <button
                     className="btn-ico"
+                    onClick={() => handlePasswordReset(u.id, u.username)}
+                    title="Issue password reset"
+                  >
+                    <svg
+                      width={13}
+                      height={13}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <path d="M12 3a5 5 0 0 0-5 5v2" />
+                      <path d="M8 11h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z" />
+                      <path d="M12 15v2" />
+                    </svg>
+                  </button>
+                )}
+
+                {!isMe && (
+                  <button
+                    className="btn-ico"
                     onClick={() => handleDelete(u.id, u.username)}
                     title="Delete user"
                     onMouseOver={(e) =>
@@ -556,9 +589,10 @@ export default function UsersPage() {
           Access model
         </h3>
         <div style={{ fontSize: 12.5, color: "var(--t3)", lineHeight: 1.8 }}>
-          <p>· First registered user becomes admin automatically</p>
-          <p>· After that, elevated access should be granted by invite or role change</p>
+          <p>· Initial admin setup now requires an explicit bootstrap token</p>
+          <p>· Elevated access should be granted by invite or role change</p>
           <p>· Or promote any user directly using the role dropdown above</p>
+          <p>· Admins can issue password reset tokens for users from this page</p>
           <p>· Changes take effect on next login</p>
         </div>
       </div>

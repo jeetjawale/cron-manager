@@ -3,13 +3,15 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 const API_URL = `http://127.0.0.1:${process.env.E2E_BACKEND_PORT || "5001"}`;
+const BOOTSTRAP_TOKEN =
+  process.env.TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN || "example-test-bootstrap-token";
 
 async function registerUser(request, username, password) {
   const response = await request.post(`${API_URL}/api/auth/register`, {
     headers: {
       "X-Forwarded-For": `e2e-${username}`,
     },
-    data: { username, password },
+    data: { username, password, bootstrap_token: BOOTSTRAP_TOKEN },
   });
   expect(response.ok()).toBeTruthy();
   return response.json();

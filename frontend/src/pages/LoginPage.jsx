@@ -67,6 +67,7 @@ export default function LoginPage() {
   const [forgotLoading, setForgotLoading] = useState(false)
   const [forgotError, setForgotError] = useState('')
   const [forgotResult, setForgotResult] = useState('')
+  const [forgotDelivery, setForgotDelivery] = useState('token')
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -107,6 +108,7 @@ export default function LoginPage() {
     try {
       const r = await requestPasswordReset({ username: forgotEmail.trim() })
       setForgotResult(r.data.reset_token || '')
+      setForgotDelivery(r.data.reset_token ? 'token' : 'external')
       setForgotStep('token')
     } catch (e) {
       setForgotError(e.response?.data?.error || e.message)
@@ -351,6 +353,11 @@ export default function LoginPage() {
                 {forgotResult && (
                   <div style={{ padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)', color: 'var(--accent-lt)', fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5 }}>
                     {forgotResult}
+                  </div>
+                )}
+                {!forgotResult && forgotDelivery === 'external' && (
+                  <div className="notice" style={{ marginBottom: 2 }}>
+                    If the account exists, a reset token was issued through the configured recovery channel.
                   </div>
                 )}
                 <input className="inp" placeholder="Reset token" value={forgotToken} onChange={(e) => setForgotToken(e.target.value)} />

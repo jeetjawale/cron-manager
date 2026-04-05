@@ -292,6 +292,9 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
 
               {!form.node_id && (
                 <>
+                  <SoftPanel tone="amber" style={{ fontSize: 12 }}>
+                    SSH jobs are key-only. Password-based remote SSH is no longer supported. Use a saved Remote Node or provide an SSH key path.
+                  </SoftPanel>
                   <div
                     style={{
                       display: "grid",
@@ -330,15 +333,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                       value={form.ssh_key_path}
                       onChange={(e) => set("ssh_key_path", e.target.value)}
                       placeholder="/home/jeet/.ssh/id_rsa"
-                    />
-                  </Field>
-                  <Field label="Password (if no key)">
-                    <input
-                      className="inp"
-                      type="password"
-                      value={form.ssh_password}
-                      onChange={(e) => set("ssh_password", e.target.value)}
-                      placeholder="••••••••"
                     />
                   </Field>
                 </>

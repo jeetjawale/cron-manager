@@ -120,6 +120,7 @@ export const revokeSession = (id) => api.delete(`/auth/sessions/${id}`);
 export const changePassword = (d) => api.post("/auth/password/change", d);
 export const requestPasswordReset = (d) => api.post("/auth/password-reset/request", d);
 export const confirmPasswordReset = (d) => api.post("/auth/password-reset/confirm", d);
+export const issueUserPasswordReset = (id) => api.post(`/auth/users/${id}/password-reset`);
 
 // Jobs
 export const getJobs = (tag) =>
