@@ -1,0 +1,121 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: cronmanager
+      POSTGRES_USER: cronmanager
+      POSTGRES_PASSWORD: example-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cronmanager -d cronmanager"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DEBUG: "false"
+      PORT: "5000"
+      FRONTEND_URL: http://localhost:4173
+      RUN_SCHEDULER: "false"
+      WORKER_MODE: external
+      SHELL_RUNNER: docker
+      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
+      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
+      COOKIE_SECURE: "false"
+      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
+      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+    ports:
+      - "5000:5000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["python", "app.py"]
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DEBUG: "false"
+      WORKER_MODE: external
+      SHELL_RUNNER: docker
+      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
+      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
+      COOKIE_SECURE: "false"
+      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
+      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["python", "scripts/run_worker.py"]
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DEBUG: "false"
+      WORKER_MODE: external
+      RUN_SCHEDULER: "true"
+      SHELL_RUNNER: docker
+      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
+      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
+      COOKIE_SECURE: "false"
+      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
+      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["python", "scripts/run_scheduler.py"]
+
+  runner:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DEBUG: "false"
+      WORKER_MODE: external
+      RUN_SCHEDULER: "false"
+      SHELL_RUNNER: docker
+      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
+      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
+      COOKIE_SECURE: "false"
+      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
+      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["python", "scripts/run_runner.py"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: http://localhost:5000
+    depends_on:
+      - api
+    ports:
+      - "4173:4173"
+
+volumes:
+  postgres-data:

@@ -1,154 +1,244 @@
 import logging
-import sqlite3
+import re
+from contextlib import suppress
+from pathlib import Path
 
 from config import Config
 
 log = logging.getLogger(__name__)
 
+try:
+    from psycopg2.pool import SimpleConnectionPool
+except Exception:  # pragma: no cover - dependency failure is surfaced at runtime
+    SimpleConnectionPool = None
+
+
+_POSTGRES_POOL = None
+_MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
+_TABLES_WITH_ID = {
+    "users",
+    "jobs",
+    "executions",
+    "pipelines",
+    "pipeline_runs",
+    "alerts",
+    "nodes",
+    "refresh_tokens",
+    "audit_logs",
+    "execution_queue",
+    "invites",
+    "api_keys",
+    "password_reset_tokens",
+    "execution_log_events",
+    "runner_tasks",
+}
+
+
+class DBRow:
+    def __init__(self, columns, values):
+        self._columns = list(columns)
+        self._values = list(values)
+        self._mapping = dict(zip(self._columns, self._values))
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return self._mapping[key]
+
+    def __iter__(self):
+        return iter(self._mapping)
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def get(self, key, default=None):
+        return self._mapping.get(key, default)
+
+    def keys(self):
+        return self._mapping.keys()
+
+    def values(self):
+        return self._mapping.values()
+
+    def items(self):
+        return self._mapping.items()
+
+    def __repr__(self):
+        return repr(self._mapping)
+
+
+class CursorWrapper:
+    def __init__(self, cursor):
+        self._cursor = cursor
+        self.lastrowid = getattr(cursor, "lastrowid", None)
+
+    def execute(self, query, params=None):
+        query, params, returning_id = _prepare_query(query, params)
+        self._cursor.execute(query, params)
+        if returning_id:
+            inserted = self._cursor.fetchone()
+            self.lastrowid = inserted[0] if inserted else None
+        else:
+            self.lastrowid = getattr(self._cursor, "lastrowid", None)
+        return self
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        return _convert_row(self._cursor, row)
+
+    def fetchall(self):
+        return [_convert_row(self._cursor, row) for row in self._cursor.fetchall()]
+
+    def executescript(self, script):
+        self._cursor.execute(script)
+        return self
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+class ConnectionWrapper:
+    def __init__(self, conn, from_pool=False):
+        self._conn = conn
+        self._from_pool = from_pool
+
+    def cursor(self):
+        return CursorWrapper(self._conn.cursor())
+
+    def execute(self, query, params=None):
+        return self.cursor().execute(query, params)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        if self._from_pool:
+            with suppress(Exception):
+                self._conn.rollback()
+            _get_postgres_pool().putconn(self._conn)
+            return
+        self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type:
+            with suppress(Exception):
+                self.rollback()
+        self.close()
+
+
+def _get_postgres_pool():
+    global _POSTGRES_POOL
+    if _POSTGRES_POOL is None:
+        if not Config.DATABASE_URL:
+            raise RuntimeError("DATABASE_URL must be set. SQLite is no longer supported.")
+        if SimpleConnectionPool is None:
+            raise RuntimeError(
+                "psycopg2 is required for PostgreSQL support. Install backend requirements."
+            )
+        _POSTGRES_POOL = SimpleConnectionPool(
+            Config.DB_POOL_MIN,
+            Config.DB_POOL_MAX,
+            Config.DATABASE_URL,
+        )
+    return _POSTGRES_POOL
+
+
+def _convert_row(cursor, row):
+    if row is None:
+        return None
+    columns = [desc[0] for desc in cursor.description or []]
+    return DBRow(columns, row)
+
+
+def _rewrite_named_params(query):
+    return re.sub(r":([a-zA-Z_][a-zA-Z0-9_]*)", r"%(\1)s", query)
+
+
+def _rewrite_positional_params(query):
+    if "?" not in query:
+        return query
+    return "%s".join(query.split("?"))
+
+
+def _prepare_query(query, params):
+    returning_id = False
+    if isinstance(params, dict):
+        query = _rewrite_named_params(query)
+    else:
+        query = _rewrite_positional_params(query)
+        if params is None:
+            params = ()
+
+    match = re.match(r"^\s*INSERT\s+INTO\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", query, re.I)
+    if match and "RETURNING" not in query.upper():
+        table_name = match.group(1).lower()
+        if table_name in _TABLES_WITH_ID:
+            query = f"{query.rstrip().rstrip(';')} RETURNING id"
+            returning_id = True
+
+    return query, params, returning_id
+
 
 def get_connection():
-    conn = sqlite3.connect(Config.DB_PATH)
-    conn.row_factory = sqlite3.Row
-    # WAL mode: readers don't block writers and vice versa.
-    # Essential for concurrent API requests + background scheduler.
-    conn.execute("PRAGMA journal_mode=WAL")
-    # Wait up to 5 s instead of raising "database is locked" immediately.
-    conn.execute("PRAGMA busy_timeout=5000")
-    return conn
+    conn = _get_postgres_pool().getconn()
+    with suppress(Exception):
+        cursor = conn.cursor()
+        cursor.execute("SET TIME ZONE 'UTC'")
+        cursor.close()
+    return ConnectionWrapper(conn, from_pool=True)
+
+
+def _ensure_migrations_table(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            name TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.commit()
+
+
+def _applied_migrations(conn):
+    rows = conn.execute("SELECT name FROM schema_migrations ORDER BY name").fetchall()
+    return {row["name"] for row in rows}
+
+
+def _migration_files():
+    if not _MIGRATIONS_DIR.exists():
+        return []
+    return sorted(path for path in _MIGRATIONS_DIR.glob("*.sql") if path.is_file())
+
+
+def run_migrations():
+    conn = get_connection()
+    try:
+        _ensure_migrations_table(conn)
+        applied = _applied_migrations(conn)
+
+        for path in _migration_files():
+            if path.name in applied:
+                continue
+            sql = path.read_text(encoding="utf-8")
+            cursor = conn.cursor()
+            cursor.executescript(sql)
+            conn.execute(
+                "INSERT INTO schema_migrations (name) VALUES (?)",
+                (path.name,),
+            )
+            conn.commit()
+            log.info("Applied migration %s", path.name)
+    finally:
+        conn.close()
 
 
 def init_db():
-    conn = get_connection()
-    c = conn.cursor()
-    c.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            username   TEXT NOT NULL UNIQUE,
-            password   TEXT NOT NULL,
-            role       TEXT DEFAULT 'user',
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
-        CREATE TABLE IF NOT EXISTS jobs (
-            id                INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id           INTEGER REFERENCES users(id),
-            name              TEXT NOT NULL,
-            command           TEXT,
-            job_type          TEXT DEFAULT 'shell',
-            http_url          TEXT,
-            http_method       TEXT DEFAULT 'GET',
-            http_headers      TEXT DEFAULT '{}',
-            http_body         TEXT DEFAULT '',
-            ssh_host          TEXT,
-            ssh_port          INTEGER DEFAULT 22,
-            ssh_user          TEXT,
-            ssh_password      TEXT,
-            ssh_key_path      TEXT,
-            cron_expr         TEXT NOT NULL,
-            enabled           INTEGER DEFAULT 1,
-            depends_on        INTEGER REFERENCES jobs(id),
-            retry_count       INTEGER DEFAULT 0,
-            retry_delay       INTEGER DEFAULT 60,
-            timeout_seconds   INTEGER DEFAULT 0,
-            webhook_secret    TEXT,
-            env_vars          TEXT DEFAULT '{}',
-            tags              TEXT DEFAULT '[]',
-            notify_on_fail    INTEGER DEFAULT 0,
-            notify_on_recover INTEGER DEFAULT 0,
-            last_status       TEXT DEFAULT 'unknown',
-            created_at        DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
-        CREATE TABLE IF NOT EXISTS executions (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id       INTEGER REFERENCES jobs(id),
-            started_at   DATETIME,
-            ended_at     DATETIME,
-            exit_code    INTEGER,
-            stdout       TEXT,
-            stderr       TEXT,
-            cpu_used     REAL,
-            mem_used     REAL,
-            triggered_by TEXT DEFAULT 'scheduler'
-        );
-
-        CREATE TABLE IF NOT EXISTS pipelines (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id    INTEGER REFERENCES users(id),
-            name       TEXT NOT NULL,
-            steps      TEXT DEFAULT '[]',
-            enabled    INTEGER DEFAULT 1,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
-        CREATE TABLE IF NOT EXISTS pipeline_runs (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            pipeline_id INTEGER REFERENCES pipelines(id),
-            started_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-            ended_at    DATETIME,
-            status      TEXT DEFAULT 'running',
-            step_results TEXT DEFAULT '[]'
-        );
-
-        CREATE TABLE IF NOT EXISTS alerts (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            job_id     INTEGER REFERENCES jobs(id),
-            type       TEXT,
-            target     TEXT,
-            on_fail    INTEGER DEFAULT 1,
-            on_success INTEGER DEFAULT 0
-        );
-
-        CREATE TABLE IF NOT EXISTS nodes (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id      INTEGER REFERENCES users(id),
-            name         TEXT NOT NULL,
-            host         TEXT NOT NULL,
-            port         INTEGER DEFAULT 22,
-            username     TEXT NOT NULL,
-            password     TEXT,
-            ssh_key_path TEXT,
-            created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-    """)
-
-    migrations = [
-        "ALTER TABLE jobs ADD COLUMN user_id INTEGER",
-        "ALTER TABLE jobs ADD COLUMN job_type TEXT DEFAULT 'shell'",
-        "ALTER TABLE jobs ADD COLUMN http_url TEXT",
-        "ALTER TABLE jobs ADD COLUMN http_method TEXT DEFAULT 'GET'",
-        "ALTER TABLE jobs ADD COLUMN http_headers TEXT DEFAULT '{}'",
-        "ALTER TABLE jobs ADD COLUMN http_body TEXT DEFAULT ''",
-        "ALTER TABLE jobs ADD COLUMN ssh_host TEXT",
-        "ALTER TABLE jobs ADD COLUMN ssh_port INTEGER DEFAULT 22",
-        "ALTER TABLE jobs ADD COLUMN ssh_user TEXT",
-        "ALTER TABLE jobs ADD COLUMN ssh_password TEXT",
-        "ALTER TABLE jobs ADD COLUMN ssh_key_path TEXT",
-        "ALTER TABLE jobs ADD COLUMN timeout_seconds INTEGER DEFAULT 0",
-        "ALTER TABLE jobs ADD COLUMN webhook_secret TEXT",
-        "ALTER TABLE jobs ADD COLUMN env_vars TEXT DEFAULT '{}'",
-        "ALTER TABLE jobs ADD COLUMN tags TEXT DEFAULT '[]'",
-        "ALTER TABLE jobs ADD COLUMN notify_on_fail INTEGER DEFAULT 0",
-        "ALTER TABLE jobs ADD COLUMN notify_on_recover INTEGER DEFAULT 0",
-        "ALTER TABLE jobs ADD COLUMN last_status TEXT DEFAULT 'unknown'",
-        "ALTER TABLE executions ADD COLUMN triggered_by TEXT DEFAULT 'scheduler'",
-        "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'",
-        "ALTER TABLE users ADD COLUMN onboarded INTEGER DEFAULT 0",
-        "ALTER TABLE jobs ADD COLUMN docker_container TEXT",
-        "CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT PRIMARY KEY, timestamps TEXT DEFAULT '[]')",
-        "CREATE TABLE IF NOT EXISTS token_blocklist (jti TEXT PRIMARY KEY, expires_at INTEGER)",
-        # Per-user notification contact details
-        "ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''",
-        "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT DEFAULT ''",
-        "CREATE TABLE IF NOT EXISTS nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER REFERENCES users(id), name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER DEFAULT 22, username TEXT NOT NULL, password TEXT, ssh_key_path TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
-        "ALTER TABLE jobs ADD COLUMN node_id INTEGER REFERENCES nodes(id)",
-    ]
-    for m in migrations:
-        try:
-            c.execute(m)
-        except Exception:
-            pass
-
-    conn.commit()
-    conn.close()
+    run_migrations()
     log.info("Database initialized")

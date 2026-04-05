@@ -58,8 +58,6 @@ cover/
 # Django stuff:
 *.log
 local_settings.py
-db.sqlite3
-db.sqlite3-journal
 
 # Flask stuff:
 instance/
@@ -208,12 +206,13 @@ __marimo__/
 
 
 *.zip
-
+.codex
 
 # CronManager specific
-backend/cron_manager.db
 backend/venv/
 backend/.env
 frontend/node_modules/
 frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
 backend/logs/

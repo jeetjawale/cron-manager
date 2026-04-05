@@ -64,13 +64,35 @@ sudo -u "$EXEC_USER" bash -c "./venv/bin/pip install --upgrade pip"
 sudo -u "$EXEC_USER" bash -c "./venv/bin/pip install -r requirements.txt"
 echo "✅ Python backend dependencies installed."
 
-# 4. Generate Systemd Service
-echo "⚙️  Configuring systemd service..."
-SERVICE_FILE="/etc/systemd/system/cron-manager.service"
+# 4. Generate systemd services
+echo "⚙️  Configuring systemd services..."
+API_SERVICE_FILE="/etc/systemd/system/cron-manager-api.service"
+WORKER_SERVICE_FILE="/etc/systemd/system/cron-manager-worker.service"
+SCHEDULER_SERVICE_FILE="/etc/systemd/system/cron-manager-scheduler.service"
+RUNNER_SERVICE_FILE="/etc/systemd/system/cron-manager-runner.service"
+ENV_FILE="/etc/cron-manager.env"
 
-cat > "$SERVICE_FILE" <<EOF
+if [ ! -f "$ENV_FILE" ]; then
+cat > "$ENV_FILE" <<EOF
+DATABASE_URL=postgresql://cronmanager:example-password@localhost:5432/cronmanager
+DEBUG=false
+FRONTEND_URL=http://localhost
+COOKIE_SECURE=false
+WORKER_MODE=external
+SHELL_RUNNER=docker
+ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=false
+UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=false
+RUN_SCHEDULER=false
+JWT_SECRET_KEY=example-jwt-secret-change-me-before-production
+FIELD_ENCRYPT_KEY=example-field-encryption-key-change-me-before-production
+EOF
+chmod 600 "$ENV_FILE"
+echo "✅ Created $ENV_FILE. Review and replace placeholder secrets before exposing the app."
+fi
+
+cat > "$API_SERVICE_FILE" <<EOF
 [Unit]
-Description=Cron Manager Gunicorn Service
+Description=Cron Manager API
 After=network.target
 
 [Service]
@@ -78,7 +100,8 @@ User=$EXEC_USER
 Group=$EXEC_USER
 WorkingDirectory=$PROJECT_DIR/backend
 Environment="PATH=$PROJECT_DIR/backend/venv/bin"
-# Using geventwebsocket or gevent for Flask-SocketIO compatibility.
+EnvironmentFile=$ENV_FILE
+Environment="RUN_SCHEDULER=false"
 ExecStart=$PROJECT_DIR/backend/venv/bin/gunicorn -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -w 1 -b 127.0.0.1:5000 app:app
 Restart=always
 
@@ -86,10 +109,65 @@ Restart=always
 WantedBy=multi-user.target
 EOF
 
+cat > "$WORKER_SERVICE_FILE" <<EOF
+[Unit]
+Description=Cron Manager Worker
+After=network.target
+
+[Service]
+User=$EXEC_USER
+Group=$EXEC_USER
+WorkingDirectory=$PROJECT_DIR/backend
+Environment="PATH=$PROJECT_DIR/backend/venv/bin"
+EnvironmentFile=$ENV_FILE
+ExecStart=$PROJECT_DIR/backend/venv/bin/python scripts/run_worker.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$SCHEDULER_SERVICE_FILE" <<EOF
+[Unit]
+Description=Cron Manager Scheduler
+After=network.target
+
+[Service]
+User=$EXEC_USER
+Group=$EXEC_USER
+WorkingDirectory=$PROJECT_DIR/backend
+Environment="PATH=$PROJECT_DIR/backend/venv/bin"
+EnvironmentFile=$ENV_FILE
+Environment="RUN_SCHEDULER=true"
+ExecStart=$PROJECT_DIR/backend/venv/bin/python scripts/run_scheduler.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$RUNNER_SERVICE_FILE" <<EOF
+[Unit]
+Description=Cron Manager Runner
+After=network.target
+
+[Service]
+User=$EXEC_USER
+Group=$EXEC_USER
+WorkingDirectory=$PROJECT_DIR/backend
+Environment="PATH=$PROJECT_DIR/backend/venv/bin"
+EnvironmentFile=$ENV_FILE
+ExecStart=$PROJECT_DIR/backend/venv/bin/python scripts/run_runner.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
-systemctl enable cron-manager.service
-systemctl restart cron-manager.service
-echo "✅ Systemd service configured and started."
+systemctl enable cron-manager-api.service cron-manager-worker.service cron-manager-scheduler.service cron-manager-runner.service
+systemctl restart cron-manager-api.service cron-manager-worker.service cron-manager-scheduler.service cron-manager-runner.service
+echo "✅ API, worker, scheduler, and runner services configured and started."
 
 # 5. Configure Nginx
 echo "🌐 Configuring Nginx reverse proxy..."
@@ -152,5 +230,5 @@ fi
 
 echo ""
 echo "🎉 Deployment successful!"
-echo "Cron Manager is now running on a real web server!"
+echo "Cron Manager API, worker, and scheduler are now running as separate services."
 echo "➡️  Access the app at: http://localhost or via your server's IP address."
