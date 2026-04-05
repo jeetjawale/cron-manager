@@ -29,7 +29,7 @@ make frontend-install
 3. Start PostgreSQL and run migrations.
 
 ```bash
-export DATABASE_URL=postgresql://cronmanager:cron123@localhost:5432/cronmanager
+export DATABASE_URL=postgresql://cronmanager:example-password@localhost:5432/cronmanager
 make db-migrate
 ```
 
