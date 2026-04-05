@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { searchExecutions } from '../api'
+import { EmptyState } from '../components/AppUI'
 
 export default function ExecutionsPage() {
   const [logs, setLogs]       = useState([])
@@ -38,66 +39,63 @@ export default function ExecutionsPage() {
     setSearching(true)
     const t = setTimeout(load, 400)
     return () => clearTimeout(t)
-  }, [search, filter])
+  }, [search, filter, load])
 
   const passes = logs.filter(l => l.exit_code === 0).length
   const fails  = logs.filter(l => l.exit_code !== 0).length
 
   return (
-    <div>
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between',
-        marginBottom:22, gap:12, flexWrap:'wrap' }}>
-        <div>
-          <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Logs</h1>
-          <p style={{ fontSize:12.5, color:'var(--t3)' }}>
-            {search ? `${logs.length} results for "${search}"` : `${logs.length} executions · auto-refresh 10s`}
-          </p>
-        </div>
-
-        {/* Search + filter row */}
-        <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
-
-          {/* Search box */}
-          <div style={{ position:'relative' }}>
-            <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
-              stroke="var(--t3)" strokeWidth="2"
-              style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none' }}>
-              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-            </svg>
-            <input
-              className="inp"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search job name or output…"
-              style={{ paddingLeft:30, width:220, fontSize:12.5 }}
-            />
-            {searching && (
-              <svg width={11} height={11} viewBox="0 0 24 24" fill="none"
-                stroke="var(--t3)" strokeWidth="2.5"
-                style={{ position:'absolute', right:10, top:'50%', transform:'translateY(-50%)',
-                  animation:'spin .7s linear infinite' }}>
-                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-              </svg>
-            )}
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0, alignItems: 'center' }}>
+          <div>
+            <h1 className="page-title">Logs</h1>
+            <p className="page-subtitle">
+              {search ? `${logs.length} results for "${search}"` : `${logs.length} executions with background refresh every 10 seconds when filters are idle.`}
+            </p>
           </div>
 
-          {/* Filter tabs */}
-          <div style={{ display:'flex', background:'var(--surface)',
-            border:'1px solid var(--border)', borderRadius:'var(--r-md)', padding:3, gap:2 }}>
-            {[
-              { k:'all',  l:`All (${logs.length})` },
-              { k:'pass', l:`✓ ${passes}` },
-              { k:'fail', l:`✕ ${fails}` },
-            ].map(({ k, l }) => (
-              <button key={k} onClick={() => setFilter(k)} style={{
-                background: filter===k ? 'var(--elevated)' : 'transparent',
-                border:`1px solid ${filter===k?'var(--border-hi)':'transparent'}`,
-                borderRadius:6, padding:'4px 12px',
-                fontSize:12, fontWeight: filter===k?500:400,
-                color: filter===k?'var(--t1)':'var(--t2)',
-                cursor:'pointer', fontFamily:'inherit', transition:'all .14s',
-              }}>{l}</button>
-            ))}
+          <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+            <div style={{ position:'relative' }}>
+              <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
+                stroke="var(--t3)" strokeWidth="2"
+                style={{ position:'absolute', left:10, top:'50%', transform:'translateY(-50%)', pointerEvents:'none' }}>
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+              </svg>
+              <input
+                className="inp"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search job name or output…"
+                style={{ paddingLeft:30, width:220, fontSize:12.5 }}
+              />
+              {searching && (
+                <svg width={11} height={11} viewBox="0 0 24 24" fill="none"
+                  stroke="var(--t3)" strokeWidth="2.5"
+                  style={{ position:'absolute', right:10, top:'50%', transform:'translateY(-50%)',
+                    animation:'spin .7s linear infinite' }}>
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+                </svg>
+              )}
+            </div>
+
+            <div style={{ display:'flex', background:'var(--surface)',
+              border:'1px solid var(--border)', borderRadius:'var(--r-md)', padding:3, gap:2 }}>
+              {[
+                { k:'all',  l:`All (${logs.length})` },
+                { k:'pass', l:`✓ ${passes}` },
+                { k:'fail', l:`✕ ${fails}` },
+              ].map(({ k, l }) => (
+                <button key={k} onClick={() => setFilter(k)} style={{
+                  background: filter===k ? 'var(--elevated)' : 'transparent',
+                  border:`1px solid ${filter===k?'var(--border-hi)':'transparent'}`,
+                  borderRadius:6, padding:'4px 12px',
+                  fontSize:12, fontWeight: filter===k?500:400,
+                  color: filter===k?'var(--t1)':'var(--t2)',
+                  cursor:'pointer', fontFamily:'inherit', transition:'all .14s',
+                }}>{l}</button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -109,10 +107,11 @@ export default function ExecutionsPage() {
       )}
 
       {!loading && logs.length === 0 && (
-        <div style={{ textAlign:'center', padding:'52px 20px',
-          border:'1px dashed var(--border)', borderRadius:'var(--r-lg)', color:'var(--t3)', fontSize:13 }}>
-          {search ? `No results for "${search}"` : 'No executions yet'}
-        </div>
+        <EmptyState
+          icon="🧾"
+          title={search ? `No results for "${search}"` : "No executions yet"}
+          description={search ? "Try a different query or clear the filters." : "Run a job to start building history here."}
+        />
       )}
 
       <div style={{ display:'flex', flexDirection:'column', gap:4 }}>

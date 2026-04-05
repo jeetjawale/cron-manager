@@ -9,10 +9,10 @@ import {
 } from 'recharts'
 
 const StatCard = ({ label, value, sub, color = 'var(--t1)' }) => (
-  <div className="stat" style={{ display:'flex', flexDirection:'column', gap:4 }}>
-    <div style={{ fontSize:26, fontWeight:700, color, lineHeight:1 }}>{value}</div>
-    <div style={{ fontSize:12, fontWeight:500, color:'var(--t1)' }}>{label}</div>
-    {sub && <div style={{ fontSize:11, color:'var(--t3)' }}>{sub}</div>}
+  <div className="metric-card">
+    <div className="metric-kicker">{label}</div>
+    <div className="metric-value" style={{ color }}>{value}</div>
+    {sub && <div className="metric-meta">{sub}</div>}
   </div>
 )
 
@@ -94,14 +94,20 @@ export default function DashboardPage() {
   })
 
   return (
-    <div style={{ display:'flex', flexDirection:'column', gap:20 }}>
-      <div>
-        <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Dashboard</h1>
-        <p style={{ fontSize:12.5, color:'var(--t3)' }}>Overview of all job activity</p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Dashboard</h1>
+            <p className="page-subtitle">
+              Live operational view across jobs, pipelines, failures, and throughput.
+            </p>
+          </div>
+        </div>
       </div>
 
       {summary && (
-        <div className="a-up" style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8 }}>
+        <div className="metrics-grid a-up d1">
           <StatCard label="Total Jobs"   value={summary.total_jobs}  color="var(--t1)" />
           <StatCard label="Active"       value={summary.active_jobs} color="var(--green)" />
           <StatCard label="Runs Today"   value={summary.runs_today}  color="var(--accent-lt)" />
@@ -113,15 +119,17 @@ export default function DashboardPage() {
       )}
 
       {summary && (
-        <div className="a-up d1" style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
+        <div className="metrics-grid a-up d2" style={{ gridTemplateColumns:'repeat(3,minmax(0,1fr))' }}>
           <StatCard label="Failed Jobs"  value={summary.failed_jobs}  color={summary.failed_jobs > 0 ? 'var(--red)' : 'var(--green)'} />
           <StatCard label="Total Runs"   value={summary.total_runs}   color="var(--t1)" />
           <StatCard label="Avg Duration" value={`${summary.avg_duration}s`} color="var(--amber)" sub="per execution" />
         </div>
       )}
 
-      <div className="card a-up d2" style={{ padding:'18px 20px' }}>
-        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>Runs — Last 24 Hours</h3>
+      <div className="card section-card a-up d3">
+        <div className="section-header">
+          <h3 className="section-title">Runs • Last 24 Hours</h3>
+        </div>
         <ResponsiveContainer width="100%" height={180}>
           <BarChart data={hourData} barSize={8} barGap={2}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -134,8 +142,10 @@ export default function DashboardPage() {
         </ResponsiveContainer>
       </div>
 
-      <div className="card a-up d3" style={{ padding:'18px 20px' }}>
-        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:16 }}>Runs — Last 30 Days</h3>
+      <div className="card section-card a-up d4">
+        <div className="section-header">
+          <h3 className="section-title">Runs • Last 30 Days</h3>
+        </div>
         <ResponsiveContainer width="100%" height={160}>
           <AreaChart data={perDay}>
             <defs>
@@ -161,8 +171,10 @@ export default function DashboardPage() {
         </ResponsiveContainer>
       </div>
 
-      <div className="card a-up d4" style={{ padding:'18px 20px' }}>
-        <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:14 }}>Per-Job Stats</h3>
+      <div className="card section-card a-up d5">
+        <div className="section-header">
+          <h3 className="section-title">Per-Job Stats</h3>
+        </div>
         <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
           {jobStats.length === 0 && (
             <p style={{ color:'var(--t3)', fontSize:13 }}>No data yet — run some jobs first</p>
@@ -213,8 +225,10 @@ export default function DashboardPage() {
       </div>
 
       {failures.length > 0 && (
-        <div className="card a-up d5" style={{ padding:'18px 20px' }}>
-          <h3 style={{ fontSize:13.5, fontWeight:600, marginBottom:14 }}>Recent Failures</h3>
+        <div className="card section-card a-up d6">
+          <div className="section-header">
+            <h3 className="section-title">Recent Failures</h3>
+          </div>
           <div style={{ display:'flex', flexDirection:'column', gap:5 }}>
             {failures.map(f => (
               <div key={f.id} style={{

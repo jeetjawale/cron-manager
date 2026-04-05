@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getPipelines, createPipeline, updatePipeline,
-         deletePipeline, runPipeline, getPipelineRuns, getJobs } from '../api'
+         deletePipeline, runPipeline, getPipelineRuns, getJobs, cancelPipelineRun } from '../api'
+import { EmptyState, ModalShell } from '../components/AppUI'
 
 export default function PipelinesPage() {
   const [pipelines, setPipelines] = useState([])
@@ -38,19 +39,16 @@ export default function PipelinesPage() {
     setRunning(r => ({ ...r, [id]: true }))
     try {
       await runPipeline(id)
-      // Poll runs after a short delay to pick up the result
-      setTimeout(async () => {
-        try {
-          const r2 = await getPipelineRuns(id)
-          setRuns(prev => ({ ...prev, [id]: r2.data }))
-        } catch {}
-      }, 3000)
-      setTimeout(async () => {
-        try {
-          const r3 = await getPipelineRuns(id)
-          setRuns(prev => ({ ...prev, [id]: r3.data }))
-        } catch {}
-      }, 8000)
+      for (const delay of [800, 2500, 5000]) {
+        setTimeout(async () => {
+          try {
+            const r = await getPipelineRuns(id)
+            setRuns(prev => ({ ...prev, [id]: r.data }))
+          } catch (error) {
+            console.error('Failed to refresh pipeline runs', error)
+          }
+        }, delay)
+      }
     } catch (e) { alert('Run failed: ' + (e.response?.data?.error || e.message)) }
     setRunning(r => ({ ...r, [id]: false }))
   }
@@ -66,23 +64,31 @@ export default function PipelinesPage() {
   const statusColor = s =>
     s === 'success' ? 'var(--green)' :
     s === 'failed'  ? 'var(--red)'   :
-    s === 'running' ? 'var(--amber)' : 'var(--t3)'
+    s === 'running' ? 'var(--amber)' :
+    s === 'cancelled' ? 'var(--red)' :
+    s === 'pending' ? 'var(--accent)' :
+    'var(--t3)'
 
   return (
-    <div>
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:22 }}>
-        <div>
-          <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Pipelines</h1>
-          <p style={{ fontSize:12.5, color:'var(--t3)' }}>
-            Chain jobs together — runs in sequence, stops on failure
-          </p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Pipelines</h1>
+            <p className="page-subtitle">
+              Chain existing jobs into ordered flows, stop on failure, and inspect
+              step-by-step outcomes after each run.
+            </p>
+          </div>
+          <div className="page-actions">
+            <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
+              <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              New Pipeline
+            </button>
+          </div>
         </div>
-        <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
-          <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <path d="M12 5v14M5 12h14"/>
-          </svg>
-          New Pipeline
-        </button>
       </div>
 
       {error && (
@@ -100,16 +106,16 @@ export default function PipelinesPage() {
       )}
 
       {!loading && !error && !pipelines.length && (
-        <div style={{ textAlign:'center', padding:'52px 20px',
-          border:'1px dashed var(--border)', borderRadius:'var(--r-lg)' }}>
-          <p style={{ fontWeight:500, marginBottom:4 }}>No pipelines yet</p>
-          <p style={{ fontSize:12.5, color:'var(--t3)', marginBottom:18 }}>
-            Chain multiple jobs to run in sequence
-          </p>
-          <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
-            + New Pipeline
-          </button>
-        </div>
+        <EmptyState
+          icon="→"
+          title="No pipelines yet"
+          description="Chain multiple jobs to run in sequence."
+          action={
+            <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
+              + New Pipeline
+            </button>
+          }
+        />
       )}
 
       <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
@@ -118,7 +124,7 @@ export default function PipelinesPage() {
           const jobNames = steps.map(s => jobs.find(j => j.id === s.job_id)?.name || `#${s.job_id}`)
 
           return (
-            <div key={p.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden' }}>
+            <div key={p.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden', borderRadius: 18 }}>
               <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px' }}>
                 <div style={{ flex:1, minWidth:0 }}>
                   <div style={{ fontWeight:600, fontSize:14, marginBottom:4 }}>{p.name}</div>
@@ -214,6 +220,19 @@ export default function PipelinesPage() {
                         <span className={`badge ${run.status==='success'?'b-green':run.status==='failed'?'b-red':'b-amber'}`}>
                           {run.status}
                         </span>
+                        {(run.status === 'pending' || run.status === 'running') && (
+                          <button className="btn-ico" onClick={async () => {
+                            try {
+                              await cancelPipelineRun(run.id)
+                              const next = await getPipelineRuns(p.id)
+                              setRuns(prev => ({ ...prev, [p.id]: next.data }))
+                            } catch (e) {
+                              alert('Cancel failed: ' + (e.response?.data?.error || e.message))
+                            }
+                          }} title="Cancel run">
+                            ✕
+                          </button>
+                        )}
                         <div style={{ display:'flex', gap:4, marginLeft:4 }}>
                           {results.map((r, idx) => (
                             <div key={idx} style={{
@@ -254,10 +273,6 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
   const [name,   setName]   = useState(pipeline?.name || '')
   const [steps,  setSteps]  = useState(pipeline ? JSON.parse(pipeline.steps || '[]') : [])
   const [saving, setSaving] = useState(false)
-  const [ready,  setReady]  = useState(false)
-
-  useEffect(() => { requestAnimationFrame(() => setReady(true)) }, [])
-  const close = () => { setReady(false); setTimeout(onClose, 180) }
 
   const addStep    = ()      => setSteps(s => [...s, { job_id:'', stop_on_fail:true }])
   const removeStep = (i)     => setSteps(s => s.filter((_, j) => j !== i))
@@ -280,35 +295,20 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
   }
 
   return (
-    <div style={{
-      position:'fixed', inset:0, zIndex:100,
-      background: ready ? 'rgba(0,0,0,.65)' : 'transparent',
-      backdropFilter: ready ? 'blur(4px)' : 'none',
-      transition:'all .18s',
-      display:'flex', alignItems:'center', justifyContent:'center', padding:16
-    }} onClick={close}>
-      <div onClick={e => e.stopPropagation()} className={ready ? 'a-pop' : ''}
-        style={{
-          width:'100%', maxWidth:480,
-          background:'var(--surface)', border:'1px solid var(--border-hi)',
-          borderRadius:'var(--r-xl)', overflow:'hidden',
-          boxShadow:'0 24px 60px rgba(0,0,0,.6)', opacity: ready ? 1 : 0
-        }}>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between',
-          padding:'13px 16px', borderBottom:'1px solid var(--border)' }}>
-          <div>
-            <p style={{ fontWeight:600, fontSize:14 }}>{pipeline ? 'Edit Pipeline' : 'New Pipeline'}</p>
-            <p style={{ fontSize:11, color:'var(--t3)' }}>Jobs run in order — stops on first failure</p>
-          </div>
-          <button className="btn-ico" onClick={close}>
-            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6 6 18M6 6l12 12"/>
-            </svg>
+    <ModalShell
+      title={pipeline ? 'Edit Pipeline' : 'New Pipeline'}
+      subtitle="Jobs run in order and can stop on first failure"
+      onClose={onClose}
+      maxWidth={480}
+      footer={(close) => (
+        <>
+          <button className="btn btn-g" onClick={close}>Cancel</button>
+          <button className="btn btn-p" onClick={save} disabled={saving} style={{ minWidth:100 }}>
+            {saving ? 'Saving…' : pipeline ? 'Save Changes' : 'Create Pipeline'}
           </button>
-        </div>
-
-        <div style={{ padding:'14px 16px', display:'flex', flexDirection:'column',
-          gap:14, maxHeight:'calc(90vh - 120px)', overflowY:'auto' }}>
+        </>
+      )}
+    >
           <div>
             <label className="lbl">Pipeline Name</label>
             <input className="inp" value={name}
@@ -374,16 +374,6 @@ function PipelineModal({ pipeline, jobs, onClose, onSaved }) {
               </button>
             </div>
           </div>
-        </div>
-
-        <div style={{ display:'flex', justifyContent:'flex-end', gap:8,
-          padding:'11px 16px', borderTop:'1px solid var(--border)', background:'var(--bg2)' }}>
-          <button className="btn btn-g" onClick={close}>Cancel</button>
-          <button className="btn btn-p" onClick={save} disabled={saving} style={{ minWidth:100 }}>
-            {saving ? 'Saving…' : pipeline ? 'Save Changes' : 'Create Pipeline'}
-          </button>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   )
 }

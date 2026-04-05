@@ -1,6 +1,19 @@
 import { useState, useRef } from 'react'
 import { exportBackup, importBackup } from '../api'
 
+function BackupCard({ icon, title, desc, action }) {
+  return (
+    <div className="card section-card a-up" style={{ display:'flex', flexDirection:'column', gap:16 }}>
+      <div style={{ fontSize:28, filter:'drop-shadow(0 10px 24px rgba(63,140,255,.14))' }}>{icon}</div>
+      <div>
+        <h3 style={{ fontSize:15, fontWeight:600, marginBottom:5 }}>{title}</h3>
+        <p style={{ fontSize:12.5, color:'var(--t3)', lineHeight:1.6 }}>{desc}</p>
+      </div>
+      {action}
+    </div>
+  )
+}
+
 export default function BackupPage() {
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -51,26 +64,18 @@ export default function BackupPage() {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  const Card = ({ icon, title, desc, action }) => (
-    <div className="card" style={{ padding:'24px', display:'flex', flexDirection:'column', gap:16 }}>
-      <div style={{ fontSize:28 }}>{icon}</div>
-      <div>
-        <h3 style={{ fontSize:15, fontWeight:600, marginBottom:5 }}>{title}</h3>
-        <p style={{ fontSize:12.5, color:'var(--t3)', lineHeight:1.6 }}>{desc}</p>
-      </div>
-      {action}
-    </div>
-  )
-
   return (
-    <div>
-      <div style={{ marginBottom:24 }}>
-        <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>
-          Backup & Restore
-        </h1>
-        <p style={{ fontSize:12.5, color:'var(--t3)' }}>
-          Export your jobs as JSON or restore from a backup file
-        </p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Backup & Restore</h1>
+            <p className="page-subtitle">
+              Export jobs to portable JSON, or restore them into a safe disabled state
+              before reviewing and enabling them again.
+            </p>
+          </div>
+        </div>
       </div>
 
       {result && (
@@ -95,7 +100,7 @@ export default function BackupPage() {
       />
 
       <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:14 }}>
-        <Card
+        <BackupCard
           icon="📤"
           title="Export Jobs"
           desc="Download all your jobs as a JSON file. Use this to back up your config or migrate to another server."
@@ -106,7 +111,7 @@ export default function BackupPage() {
             </button>
           }
         />
-        <Card
+        <BackupCard
           icon="📥"
           title="Import Jobs"
           desc="Restore jobs from a backup file. Imported jobs start disabled so you can review before enabling."
@@ -121,8 +126,10 @@ export default function BackupPage() {
         />
       </div>
 
-      <div className="card" style={{ padding:'20px 24px', marginTop:14 }}>
-        <h3 style={{ fontSize:14, fontWeight:600, marginBottom:8 }}>Expected backup format</h3>
+      <div className="card section-card a-up d2">
+        <div className="section-header">
+          <h3 className="section-title">Expected Backup Format</h3>
+        </div>
         <pre style={{
           fontFamily:"'JetBrains Mono',monospace", fontSize:12,
           background:'var(--bg)', borderRadius:'var(--r-md)',
@@ -140,7 +147,9 @@ export default function BackupPage() {
     }
   ]
 }`}</pre>
-        <h3 style={{ fontSize:14, fontWeight:600, marginBottom:8 }}>Webhook URLs</h3>
+        <div className="section-header" style={{ marginTop: 8 }}>
+          <h3 className="section-title">Webhook URLs</h3>
+        </div>
         <pre style={{
           fontFamily:"'JetBrains Mono',monospace", fontSize:12,
           background:'var(--bg)', borderRadius:'var(--r-md)',

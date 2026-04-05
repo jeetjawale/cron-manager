@@ -1,18 +1,36 @@
 import { useState, useEffect } from 'react'
-import { useAuth } from '../context/AuthContext'
-import { getNotificationSettings, updateNotificationSettings } from '../api'
+import { useAuth } from '../context/useAuth'
+import {
+  changePassword,
+  createApiKey,
+  getApiKeys,
+  getNotificationSettings,
+  getSessions,
+  revokeApiKey,
+  revokeSession,
+  updateNotificationSettings,
+} from '../api'
 
 export default function AccountPage() {
-  const { user, role } = useAuth()
+  const { user, role, logout } = useAuth()
 
   const [form, setForm]       = useState({ email: '', telegram_chat_id: '' })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving]   = useState(false)
   const [result, setResult]   = useState(null) // { ok, msg }
+  const [passwordForm, setPasswordForm] = useState({ current_password: '', new_password: '' })
+  const [apiKeys, setApiKeys] = useState([])
+  const [sessions, setSessions] = useState([])
+  const [newApiKey, setNewApiKey] = useState('')
+  const [apiKeyName, setApiKeyName] = useState('')
 
   useEffect(() => {
-    getNotificationSettings()
-      .then(r => setForm({ email: r.data.email || '', telegram_chat_id: r.data.telegram_chat_id || '' }))
+    Promise.all([getNotificationSettings(), getApiKeys(), getSessions()])
+      .then(([settingsRes, keysRes, sessionsRes]) => {
+        setForm({ email: settingsRes.data.email || '', telegram_chat_id: settingsRes.data.telegram_chat_id || '' })
+        setApiKeys(keysRes.data || [])
+        setSessions(sessionsRes.data || [])
+      })
       .catch(() => setResult({ ok: false, msg: 'Failed to load settings' }))
       .finally(() => setLoading(false))
   }, [])
@@ -27,6 +45,38 @@ export default function AccountPage() {
       setResult({ ok: false, msg: e.response?.data?.error || 'Failed to save' })
     }
     setSaving(false)
+  }
+
+  const reloadSecurity = async () => {
+    const [keysRes, sessionsRes] = await Promise.all([getApiKeys(), getSessions()])
+    setApiKeys(keysRes.data || [])
+    setSessions(sessionsRes.data || [])
+  }
+
+  const handlePasswordChange = async () => {
+    try {
+      const response = await changePassword(passwordForm)
+      setPasswordForm({ current_password: '', new_password: '' })
+      if (response.data?.reauth_required) {
+        alert('Password updated. Please sign in again.')
+        await logout()
+        return
+      }
+      setResult({ ok: true, msg: 'Password updated' })
+    } catch (e) {
+      setResult({ ok: false, msg: e.response?.data?.error || 'Failed to update password' })
+    }
+  }
+
+  const handleCreateApiKey = async () => {
+    try {
+      const r = await createApiKey({ name: apiKeyName || 'CLI key' })
+      setNewApiKey(r.data.api_key || '')
+      setApiKeyName('')
+      await reloadSecurity()
+    } catch (e) {
+      setResult({ ok: false, msg: e.response?.data?.error || 'Failed to create API key' })
+    }
   }
 
   const inputStyle = {
@@ -50,19 +100,20 @@ export default function AccountPage() {
   }
 
   return (
-    <div>
-      {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontSize: 19, fontWeight: 600, letterSpacing: '-.4px', marginBottom: 2 }}>
-          Account
-        </h1>
-        <p style={{ fontSize: 12.5, color: 'var(--t3)' }}>
-          Manage your notification preferences
-        </p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Account</h1>
+            <p className="page-subtitle">
+              Manage your personal notification channels, security posture, API keys,
+              and active sessions.
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* Profile card */}
-      <div className="card" style={{ padding: 20, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div className="card section-card a-up d1" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
         <div style={{
           width: 40, height: 40, borderRadius: '50%',
           background: 'var(--accent-dim)',
@@ -86,8 +137,7 @@ export default function AccountPage() {
         </div>
       </div>
 
-      {/* Notification settings card */}
-      <div className="card" style={{ padding: 24 }}>
+      <div className="card section-card a-up d2">
         <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
           Notification channels
         </h2>
@@ -172,13 +222,73 @@ export default function AccountPage() {
         )}
       </div>
 
-      {/* How it works info box */}
-      <div style={{
+      <div className="card section-card a-up d3">
+        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+          Password
+        </h2>
+        <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
+          Updating your password revokes existing sessions and sends you back to login.
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10 }}>
+          <input style={inputStyle} type="password" placeholder="Current password" value={passwordForm.current_password} onChange={e => setPasswordForm(f => ({ ...f, current_password: e.target.value }))} />
+          <input style={inputStyle} type="password" placeholder="New password" value={passwordForm.new_password} onChange={e => setPasswordForm(f => ({ ...f, new_password: e.target.value }))} />
+          <button className="btn btn-p" onClick={handlePasswordChange}>Update</button>
+        </div>
+      </div>
+
+      <div className="card section-card a-up d4">
+        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+          API Keys
+        </h2>
+        <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
+          Use API keys for scripts, CI, and machine access. Each key is only shown once when created.
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, marginBottom: 12 }}>
+          <input style={inputStyle} placeholder="Key name" value={apiKeyName} onChange={e => setApiKeyName(e.target.value)} />
+          <button className="btn btn-p" onClick={handleCreateApiKey}>Create key</button>
+        </div>
+        {newApiKey && (
+          <div style={{ padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)', color: 'var(--accent-lt)', fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5, marginBottom: 12, wordBreak: 'break-all' }}>
+            {newApiKey}
+          </div>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {apiKeys.map((key) => (
+            <div key={key.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{key.name}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>{key.key_prefix}… · created {new Date(key.created_at).toLocaleString()}</div>
+              </div>
+              <button className="btn-ico" onClick={async () => { await revokeApiKey(key.id); reloadSecurity() }} title="Revoke key">✕</button>
+            </div>
+          ))}
+          {!apiKeys.length && <p style={{ fontSize: 12.5, color: 'var(--t3)' }}>No API keys yet</p>}
+        </div>
+      </div>
+
+      <div className="card section-card a-up d5">
+        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+          Sessions
+        </h2>
+        <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
+          Revoke refresh-token sessions you no longer trust.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {sessions.map((session) => (
+            <div key={session.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>Session #{session.id}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>created {new Date(session.created_at).toLocaleString()}</div>
+              </div>
+              {!session.revoked_at && <button className="btn-ico" onClick={async () => { await revokeSession(session.id); reloadSecurity() }} title="Revoke session">✕</button>}
+            </div>
+          ))}
+          {!sessions.length && <p style={{ fontSize: 12.5, color: 'var(--t3)' }}>No active sessions</p>}
+        </div>
+      </div>
+
+      <div className="card section-card a-up d6" style={{
         marginTop: 16,
-        padding: '12px 16px',
-        borderRadius: 'var(--r-md)',
-        background: 'var(--elevated)',
-        border: '1px solid var(--border)',
         fontSize: 12.5,
         color: 'var(--t3)',
         lineHeight: 1.7,

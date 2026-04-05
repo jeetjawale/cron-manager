@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJobs } from "../api";
+import { EmptyState } from "../components/AppUI";
 
 function nextRuns(expr, n = 60) {
   try {
@@ -68,40 +69,28 @@ export default function TimelinePage() {
   });
 
   return (
-    <div>
-      <div style={{ marginBottom: 22 }}>
-        <h1
-          style={{
-            fontSize: 19,
-            fontWeight: 600,
-            letterSpacing: "-.4px",
-            marginBottom: 2,
-          }}
-        >
-          Timeline
-        </h1>
-        <p style={{ fontSize: 12.5, color: "var(--t3)" }}>
-          24h view · {active.length} active jobs ·{" "}
-          <span style={{ fontFamily: "'JetBrains Mono',monospace" }}>
-            now{" "}
-            {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-          </span>
-        </p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Timeline</h1>
+            <p className="page-subtitle">
+              24-hour schedule view for active jobs. Right now it is{" "}
+              <span style={{ fontFamily: "'JetBrains Mono',monospace" }}>
+                {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              </span>
+              {" "}with {active.length} enabled jobs in the lane map.
+            </p>
+          </div>
+        </div>
       </div>
 
       {!active.length ? (
-        <div
-          style={{
-            textAlign: "center",
-            padding: "52px 20px",
-            border: "1px dashed var(--border)",
-            borderRadius: "var(--r-lg)",
-            color: "var(--t3)",
-            fontSize: 13,
-          }}
-        >
-          No active jobs — enable a job to see it here
-        </div>
+        <EmptyState
+          icon="🕒"
+          title="No active jobs"
+          description="Enable a scheduled job to place it on the 24-hour timeline."
+        />
       ) : (
         <div
           className="card a-up"

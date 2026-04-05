@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getNodes, createNode, updateNode, deleteNode, testNode } from '../api'
+import { EmptyState, ModalShell } from '../components/AppUI'
 
 export default function NodesPage() {
   const [nodes, setNodes]       = useState([])
@@ -43,23 +44,28 @@ export default function NodesPage() {
   }
 
   return (
-    <div>
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:22 }}>
-        <div>
-          <h1 style={{ fontSize:19, fontWeight:600, letterSpacing:'-.4px', marginBottom:2 }}>Remote Nodes</h1>
-          <p style={{ fontSize:12.5, color:'var(--t3)' }}>
-            Manage remote servers to easily run target SSH jobs
-          </p>
+    <div className="page-stack">
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Remote Nodes</h1>
+            <p className="page-subtitle">
+              Store reusable SSH targets for server jobs and verify connectivity
+              before routing production work through them.
+            </p>
+          </div>
+          <div className="page-actions">
+            <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
+              <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
+                <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
+                <line x1="6" y1="6" x2="6.01" y2="6"/>
+                <line x1="6" y1="18" x2="6.01" y2="18"/>
+              </svg>
+              <span style={{ marginLeft: 6 }}>New Node</span>
+            </button>
+          </div>
         </div>
-        <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
-          <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
-            <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
-            <line x1="6" y1="6" x2="6.01" y2="6"/>
-            <line x1="6" y1="18" x2="6.01" y2="18"/>
-          </svg>
-          <span style={{ marginLeft: 6 }}>New Node</span>
-        </button>
       </div>
 
       {error && (
@@ -77,21 +83,21 @@ export default function NodesPage() {
       )}
 
       {!loading && !error && !nodes.length && (
-        <div style={{ textAlign:'center', padding:'52px 20px',
-          border:'1px dashed var(--border)', borderRadius:'var(--r-lg)' }}>
-          <p style={{ fontWeight:500, marginBottom:4 }}>No remote nodes configured</p>
-          <p style={{ fontSize:12.5, color:'var(--t3)', marginBottom:18 }}>
-            Add servers to securely execute remote Cron jobs via SSH
-          </p>
-          <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
-            + Add Server Node
-          </button>
-        </div>
+        <EmptyState
+          icon="🖥"
+          title="No remote nodes configured"
+          description="Add servers to securely execute remote cron jobs over SSH."
+          action={
+            <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
+              + Add Server Node
+            </button>
+          }
+        />
       )}
 
       <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
         {nodes.map((n, i) => (
-          <div key={n.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden' }}>
+          <div key={n.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden', borderRadius: 18 }}>
             <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px' }}>
               <div style={{ flex:1, minWidth:0 }}>
                 <div style={{ fontWeight:600, fontSize:14, marginBottom:4 }}>{n.name}</div>
@@ -181,10 +187,6 @@ function NodeModal({ node, onClose, onSaved }) {
   const [authMode, setAuthMode]       = useState(node?.ssh_key_path ? 'key' : 'password')
 
   const [saving, setSaving] = useState(false)
-  const [ready,  setReady]  = useState(false)
-
-  useEffect(() => { requestAnimationFrame(() => setReady(true)) }, [])
-  const close = () => { setReady(false); setTimeout(onClose, 180) }
 
   const save = async () => {
     if (!name.trim() || !host.trim() || !username.trim()) { alert('Name, Host and Username are required'); return }
@@ -205,34 +207,20 @@ function NodeModal({ node, onClose, onSaved }) {
   }
 
   return (
-    <div style={{
-      position:'fixed', inset:0, zIndex:100,
-      background: ready ? 'rgba(0,0,0,.65)' : 'transparent',
-      backdropFilter: ready ? 'blur(4px)' : 'none',
-      transition:'all .18s',
-      display:'flex', alignItems:'center', justifyContent:'center', padding:16
-    }} onClick={close}>
-      <div onClick={e => e.stopPropagation()} className={ready ? 'a-pop' : ''}
-        style={{
-          width:'100%', maxWidth:480,
-          background:'var(--surface)', border:'1px solid var(--border-hi)',
-          borderRadius:'var(--r-xl)', overflow:'hidden',
-          boxShadow:'0 24px 60px rgba(0,0,0,.6)', opacity: ready ? 1 : 0
-        }}>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between',
-          padding:'13px 16px', borderBottom:'1px solid var(--border)' }}>
-          <div>
-            <p style={{ fontWeight:600, fontSize:14 }}>{node ? 'Edit Remote Node' : 'New Remote Node'}</p>
-            <p style={{ fontSize:11, color:'var(--t3)' }}>Secure credentials for remote SSH execution</p>
-          </div>
-          <button className="btn-ico" onClick={close}>
-            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6 6 18M6 6l12 12"/>
-            </svg>
+    <ModalShell
+      title={node ? 'Edit Remote Node' : 'New Remote Node'}
+      subtitle="Secure credentials for remote SSH execution"
+      onClose={onClose}
+      maxWidth={480}
+      footer={(close) => (
+        <>
+          <button className="btn btn-g" onClick={close}>Cancel</button>
+          <button className="btn btn-p" onClick={save} disabled={saving} style={{ minWidth:100 }}>
+            {saving ? 'Saving…' : node ? 'Save Changes' : 'Create Node'}
           </button>
-        </div>
-
-        <div style={{ padding:'14px 16px', display:'flex', flexDirection:'column', gap:14 }}>
+        </>
+      )}
+    >
           <div>
             <label className="lbl">Friendly Name</label>
             <input className="inp" value={name} onChange={e => setName(e.target.value)} placeholder="Production Web Server" />
@@ -277,16 +265,6 @@ function NodeModal({ node, onClose, onSaved }) {
               </div>
             )}
           </div>
-        </div>
-
-        <div style={{ display:'flex', justifyContent:'flex-end', gap:8,
-          padding:'11px 16px', borderTop:'1px solid var(--border)', background:'var(--bg2)' }}>
-          <button className="btn btn-g" onClick={close}>Cancel</button>
-          <button className="btn btn-p" onClick={save} disabled={saving} style={{ minWidth:100 }}>
-            {saving ? 'Saving…' : node ? 'Save Changes' : 'Create Node'}
-          </button>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   )
 }

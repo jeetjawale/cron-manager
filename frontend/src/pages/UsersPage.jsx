@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { getUsers, deleteUser, updateUserRole } from "../api";
-import { useAuth } from "../context/AuthContext";
+import { createInvite, deleteUser, getInvites, getUsers, revokeInvite, updateUserRole } from "../api";
+import { useAuth } from "../context/useAuth";
 
 const ROLES = ["admin", "manager", "user"];
 
@@ -54,17 +54,21 @@ const PERMS = {
 };
 
 export default function UsersPage() {
-  const { user: me, role, can } = useAuth();
+  const { user: me, can } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState({});
   const [selected, setSelected] = useState(null);
+  const [invites, setInvites] = useState([]);
+  const [inviteForm, setInviteForm] = useState({ role: "user", expires_hours: 72, email: "" });
+  const [inviteToken, setInviteToken] = useState("");
 
   const load = async () => {
     try {
-      const r = await getUsers();
-      setUsers(r.data);
+      const [usersRes, invitesRes] = await Promise.all([getUsers(), getInvites()]);
+      setUsers(usersRes.data);
+      setInvites(invitesRes.data);
       setError("");
     } catch (e) {
       setError(
@@ -122,7 +126,7 @@ export default function UsersPage() {
       alert("Can't delete yourself");
       return;
     }
-    if (!confirm(`Delete user "${username}"?`)) return;
+    if (!confirm(`Delete user "${username}"? Their jobs, pipelines, and nodes will transfer to you.`)) return;
     try {
       await deleteUser(uid);
       load();
@@ -139,8 +143,27 @@ export default function UsersPage() {
     {},
   );
 
+  const handleInviteCreate = async () => {
+    try {
+      const r = await createInvite(inviteForm);
+      setInviteToken(r.data.token);
+      load();
+    } catch (e) {
+      alert(e.response?.data?.error || e.message);
+    }
+  };
+
+  const handleInviteRevoke = async (id) => {
+    try {
+      await revokeInvite(id);
+      load();
+    } catch (e) {
+      alert(e.response?.data?.error || e.message);
+    }
+  };
+
   return (
-    <div>
+    <div className="page-stack">
       {error && (
         <div
           style={{
@@ -157,64 +180,26 @@ export default function UsersPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1
-          style={{
-            fontSize: 19,
-            fontWeight: 600,
-            letterSpacing: "-.4px",
-            marginBottom: 2,
-          }}
-        >
-          Users
-        </h1>
-        <p style={{ fontSize: 12.5, color: "var(--t3)" }}>
-          {users.length} members · manage roles and access
-        </p>
+      <div className="hero-panel a-up">
+        <div className="page-header" style={{ marginBottom: 0 }}>
+          <div>
+            <h1 className="page-title">Users</h1>
+            <p className="page-subtitle">
+              {users.length} members across the workspace. Manage roles, team invites,
+              and the permission model from one place.
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* Role stats */}
-      <div
-        className="a-up"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3,1fr)",
-          gap: 8,
-          marginBottom: 20,
-        }}
-      >
+      <div className="metrics-grid a-up">
         {ROLES.map((r) => {
           const m = ROLE_META[r];
           return (
-            <div
-              key={r}
-              className="stat"
-              style={{ borderLeft: `3px solid ${m.color}` }}
-            >
-              <div
-                style={{
-                  fontSize: 22,
-                  fontWeight: 600,
-                  color: m.color,
-                  lineHeight: 1,
-                }}
-              >
-                {counts[r] || 0}
-              </div>
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: m.color,
-                  marginTop: 3,
-                }}
-              >
-                {m.label}
-              </div>
-              <div style={{ fontSize: 11, color: "var(--t3)", marginTop: 2 }}>
-                {m.desc}
-              </div>
+            <div key={r} className="metric-card">
+              <div className="metric-kicker">{m.label}</div>
+              <div className="metric-value" style={{ color: m.color }}>{counts[r] || 0}</div>
+              <div className="metric-meta">{m.desc}</div>
             </div>
           );
         })}
@@ -222,21 +207,11 @@ export default function UsersPage() {
 
       {/* Permission matrix */}
       <div
-        className="card a-up d1"
-        style={{ padding: "16px 18px", marginBottom: 20 }}
+        className="card section-card a-up d1"
       >
-        <p
-          style={{
-            fontSize: 12,
-            fontWeight: 600,
-            color: "var(--t2)",
-            textTransform: "uppercase",
-            letterSpacing: ".06em",
-            marginBottom: 12,
-          }}
-        >
-          Role Permissions
-        </p>
+        <div className="section-header">
+          <p className="section-title">Role Permissions</p>
+        </div>
         <div
           style={{
             display: "grid",
@@ -298,6 +273,50 @@ export default function UsersPage() {
               </div>
             );
           })}
+        </div>
+      </div>
+
+      <div className="card section-card a-up d2">
+        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Team Invites</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "1.2fr .8fr .8fr auto", gap: 8, alignItems: "end", marginBottom: 12 }}>
+          <div>
+            <label className="lbl">Email / note</label>
+            <input className="inp" value={inviteForm.email} onChange={(e) => setInviteForm((f) => ({ ...f, email: e.target.value }))} placeholder="optional label" />
+          </div>
+          <div>
+            <label className="lbl">Role</label>
+            <select className="inp" value={inviteForm.role} onChange={(e) => setInviteForm((f) => ({ ...f, role: e.target.value }))}>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>{ROLE_META[r].label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="lbl">Expires (h)</label>
+            <input className="inp" type="number" min="1" value={inviteForm.expires_hours} onChange={(e) => setInviteForm((f) => ({ ...f, expires_hours: Number(e.target.value || 72) }))} />
+          </div>
+          <button className="btn btn-p" onClick={handleInviteCreate}>Create Invite</button>
+        </div>
+        {inviteToken && (
+          <div style={{ padding: "9px 12px", borderRadius: "var(--r-md)", background: "var(--elevated)", marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: "var(--t3)", marginBottom: 4 }}>Copy this invite token now</div>
+            <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5, color: "var(--accent-lt)", wordBreak: "break-all" }}>{inviteToken}</div>
+          </div>
+        )}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {invites.length === 0 && <p style={{ fontSize: 12.5, color: "var(--t3)" }}>No active invites</p>}
+          {invites.map((invite) => (
+            <div key={invite.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 10px", borderRadius: "var(--r-md)", background: "var(--elevated)" }}>
+              <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 10, background: ROLE_META[invite.role]?.bg || "var(--elevated)", color: ROLE_META[invite.role]?.color || "var(--t2)", fontWeight: 600 }}>
+                {invite.role}
+              </span>
+              <span style={{ fontSize: 12.5, color: "var(--t2)" }}>{invite.email || invite.note || "Unlabeled invite"}</span>
+              <span style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--t3)" }}>
+                expires {new Date(invite.expires_at).toLocaleString()}
+              </span>
+              <button className="btn-ico" onClick={() => handleInviteRevoke(invite.id)} title="Revoke invite">✕</button>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -533,37 +552,11 @@ export default function UsersPage() {
       {/* Info box */}
       <div className="card" style={{ padding: "16px 18px", marginTop: 16 }}>
         <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
-          How to grant admin access
+          Access model
         </h3>
         <div style={{ fontSize: 12.5, color: "var(--t3)", lineHeight: 1.8 }}>
-          <p>
-            · Set{" "}
-            <code
-              style={{
-                fontFamily: "'JetBrains Mono',monospace",
-                background: "var(--elevated)",
-                padding: "1px 5px",
-                borderRadius: 4,
-                color: "var(--accent-lt)",
-              }}
-            >
-              ADMIN_CODE
-            </code>{" "}
-            in your{" "}
-            <code
-              style={{
-                fontFamily: "'JetBrains Mono',monospace",
-                background: "var(--elevated)",
-                padding: "1px 5px",
-                borderRadius: 4,
-                color: "var(--accent-lt)",
-              }}
-            >
-              .env
-            </code>{" "}
-            file
-          </p>
-          <p>· Share the code with trusted users when they register</p>
+          <p>· First registered user becomes admin automatically</p>
+          <p>· After that, elevated access should be granted by invite or role change</p>
           <p>· Or promote any user directly using the role dropdown above</p>
           <p>· Changes take effect on next login</p>
         </div>
