@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getPipelines, createPipeline, updatePipeline,
          deletePipeline, runPipeline, getPipelineRuns, getJobs, cancelPipelineRun } from '../api'
-import { EmptyState, ModalShell } from '../components/AppUI'
+import { EmptyState, EntityRow, EntityRowCard, MetaPill, ModalShell } from '../components/AppUI'
 import { formatLocalDateTime } from "../lib/time";
 
 export default function PipelinesPage() {
@@ -125,18 +125,14 @@ export default function PipelinesPage() {
           const jobNames = steps.map(s => jobs.find(j => j.id === s.job_id)?.name || `#${s.job_id}`)
 
           return (
-            <div key={p.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden', borderRadius: 18 }}>
-              <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px' }}>
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ fontWeight:600, fontSize:14, marginBottom:4 }}>{p.name}</div>
+            <EntityRowCard key={p.id} delay={i + 1}>
+              <EntityRow
+                title={p.name}
+                meta={
                   <div style={{ display:'flex', alignItems:'center', gap:4, flexWrap:'wrap' }}>
                     {jobNames.map((name, idx) => (
                       <span key={idx} style={{ display:'flex', alignItems:'center', gap:4 }}>
-                        <span style={{
-                          fontSize:11, padding:'2px 8px', borderRadius:4,
-                          background:'var(--elevated)', color:'var(--t2)',
-                          fontFamily:"'JetBrains Mono',monospace", whiteSpace:'nowrap'
-                        }}>{name}</span>
+                        <MetaPill mono>{name}</MetaPill>
                         {idx < jobNames.length - 1 && (
                           <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
                             stroke="var(--t3)" strokeWidth="2">
@@ -149,9 +145,9 @@ export default function PipelinesPage() {
                       <span style={{ fontSize:11, color:'var(--t3)' }}>No steps yet</span>
                     )}
                   </div>
-                </div>
-
-                <div style={{ display:'flex', gap:4, flexShrink:0 }}>
+                }
+                actions={
+                  <>
                   <button className="btn-ico" onClick={() => run(p.id)}
                     disabled={running[p.id]} title="Run pipeline"
                     style={{ color: running[p.id] ? 'var(--accent)' : 'var(--t3)' }}>
@@ -195,8 +191,9 @@ export default function PipelinesPage() {
                       <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2"/>
                     </svg>
                   </button>
-                </div>
-              </div>
+                  </>
+                }
+              />
 
               {runs[p.id] && runs[p.id].length > 0 && (
                 <div className="a-in" style={{ borderTop:'1px solid var(--border)',
@@ -253,7 +250,7 @@ export default function PipelinesPage() {
                   <p style={{ fontSize:12, color:'var(--t3)' }}>No runs yet</p>
                 </div>
               )}
-            </div>
+            </EntityRowCard>
           )
         })}
       </div>

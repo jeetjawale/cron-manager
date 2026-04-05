@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { getJobExecutions, getJobLiveEvents } from '../api'
+import { ModalShell } from './AppUI'
 import { getLiveLogSocket } from './liveLogSocket'
 
 function LiveLogSession({ jobId, requestedAt, queueId, onClose }) {
@@ -140,45 +141,33 @@ function LiveLogSession({ jobId, requestedAt, queueId, onClose }) {
   }
 
   return (
-    <div style={{
-      position:'fixed', inset:0, zIndex:200,
-      background:'rgba(0,0,0,.8)', backdropFilter:'blur(4px)',
-      display:'flex', alignItems:'center', justifyContent:'center', padding:16
-    }} onClick={done ? onClose : undefined}>
-      <div onClick={e=>e.stopPropagation()} className="a-pop"
-        style={{
-          width:'100%', maxWidth:680,
-          background:'var(--bg)',
-          border:'1px solid var(--border-hi)',
-          borderRadius:'var(--r-xl)',
-          overflow:'hidden',
-          boxShadow:'0 24px 60px rgba(0,0,0,.7)',
-        }}>
-
-        <div style={{
-          display:'flex', alignItems:'center', justifyContent:'space-between',
-          padding:'12px 16px', borderBottom:'1px solid var(--border)',
-          background:'var(--surface)'
-        }}>
-          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-            {!done
-              ? <div style={{
-                  width:8, height:8, borderRadius:'50%',
-                  background:'var(--green)', animation:'blink 1s ease infinite'
-                }}/>
-              : <div style={{ width:8, height:8, borderRadius:'50%', background:'var(--t3)' }}/>
-            }
-            <span style={{ fontSize:13, fontWeight:500 }}>Live Output</span>
-          </div>
-          {done && (
-            <button className="btn-ico" onClick={onClose}>
-              <svg width={13} height={13} viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="2">
-                <path d="M18 6 6 18M6 6l12 12"/>
-              </svg>
-            </button>
-          )}
-        </div>
+    <ModalShell
+      title="Live Output"
+      subtitle={done ? "Execution completed. Review the captured logs below." : "Streaming execution output in real time."}
+      onClose={onClose}
+      maxWidth={760}
+      closeOnBackdrop={done}
+      closeOnEscape={done}
+      showCloseButton={done}
+      panelStyle={{ background:'var(--bg)' }}
+      contentStyle={{ padding: 0, gap: 0 }}
+    >
+      <div style={{
+        display:'flex', alignItems:'center', gap:8,
+        padding:'12px 16px', borderBottom:'1px solid var(--border)',
+        background:'var(--surface)'
+      }}>
+        {!done
+          ? <div style={{
+              width:8, height:8, borderRadius:'50%',
+              background:'var(--green)', animation:'blink 1s ease infinite'
+            }}/>
+          : <div style={{ width:8, height:8, borderRadius:'50%', background:'var(--t3)' }}/>
+        }
+        <span style={{ fontSize:13, fontWeight:500, color:'var(--t1)' }}>
+          {done ? 'Captured output' : 'Streaming now'}
+        </span>
+      </div>
 
         <div style={{
           height:380, overflowY:'auto', padding:'12px 16px',
@@ -205,8 +194,7 @@ function LiveLogSession({ jobId, requestedAt, queueId, onClose }) {
             Click anywhere to close
           </div>
         )}
-      </div>
-    </div>
+    </ModalShell>
   )
 }
 

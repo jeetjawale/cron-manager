@@ -10,6 +10,7 @@ import {
   revokeSession,
   updateNotificationSettings,
 } from '../api'
+import { EmptyState } from "../components/AppUI";
 import { formatLocalDateTime } from "../lib/time";
 
 export default function AccountPage() {
@@ -114,7 +115,7 @@ export default function AccountPage() {
         </div>
       </div>
 
-      <div className="card section-card a-up d1" style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div className="card section-card a-up d1 account-info-card">
         <div style={{
           width: 40, height: 40, borderRadius: '50%',
           background: 'var(--accent-dim)',
@@ -139,9 +140,9 @@ export default function AccountPage() {
       </div>
 
       <div className="card section-card a-up d2">
-        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
-          Notification channels
-        </h2>
+        <div className="section-header">
+          <h2 className="section-title">Notification Channels</h2>
+        </div>
         <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 20, lineHeight: 1.6 }}>
           When a job you own fails or recovers, alerts are sent here.
           Leave blank to use the system default (configured by admin).
@@ -197,13 +198,7 @@ export default function AccountPage() {
 
             {/* Result banner */}
             {result && (
-              <div className="a-up" style={{
-                padding: '9px 13px',
-                borderRadius: 'var(--r-sm)',
-                background: result.ok ? 'var(--green-dim)' : 'var(--red-dim)',
-                color: result.ok ? 'var(--green)' : 'var(--red)',
-                fontSize: 12.5,
-              }}>
+              <div className={`a-up result-banner ${result.ok ? 'success' : 'error'}`}>
                 {result.msg}
               </div>
             )}
@@ -224,13 +219,13 @@ export default function AccountPage() {
       </div>
 
       <div className="card section-card a-up d3">
-        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
-          Password
-        </h2>
+        <div className="section-header">
+          <h2 className="section-title">Password</h2>
+        </div>
         <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
           Updating your password revokes existing sessions and sends you back to login.
         </p>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10 }}>
+        <div className="inline-form-grid password-grid">
           <input style={inputStyle} type="password" placeholder="Current password" value={passwordForm.current_password} onChange={e => setPasswordForm(f => ({ ...f, current_password: e.target.value }))} />
           <input style={inputStyle} type="password" placeholder="New password" value={passwordForm.new_password} onChange={e => setPasswordForm(f => ({ ...f, new_password: e.target.value }))} />
           <button className="btn btn-p" onClick={handlePasswordChange}>Update</button>
@@ -238,13 +233,13 @@ export default function AccountPage() {
       </div>
 
       <div className="card section-card a-up d4">
-        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
-          API Keys
-        </h2>
+        <div className="section-header">
+          <h2 className="section-title">API Keys</h2>
+        </div>
         <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
           Use API keys for scripts, CI, and machine access. Each key is only shown once when created.
         </p>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, marginBottom: 12 }}>
+        <div className="inline-form-grid key-grid" style={{ marginBottom: 12 }}>
           <input style={inputStyle} placeholder="Key name" value={apiKeyName} onChange={e => setApiKeyName(e.target.value)} />
           <button className="btn btn-p" onClick={handleCreateApiKey}>Create key</button>
         </div>
@@ -253,39 +248,53 @@ export default function AccountPage() {
             {newApiKey}
           </div>
         )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {apiKeys.map((key) => (
-            <div key={key.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{key.name}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>{key.key_prefix}… · created {formatLocalDateTime(key.created_at)}</div>
+        {apiKeys.length ? (
+          <div className="stack-list">
+            {apiKeys.map((key) => (
+              <div key={key.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>{key.name}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>{key.key_prefix}… · created {formatLocalDateTime(key.created_at)}</div>
+                </div>
+                <button className="btn-ico" onClick={async () => { await revokeApiKey(key.id); reloadSecurity() }} title="Revoke key">✕</button>
               </div>
-              <button className="btn-ico" onClick={async () => { await revokeApiKey(key.id); reloadSecurity() }} title="Revoke key">✕</button>
-            </div>
-          ))}
-          {!apiKeys.length && <p style={{ fontSize: 12.5, color: 'var(--t3)' }}>No API keys yet</p>}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon="🔑"
+            title="No API keys yet"
+            description="Create a dedicated machine key when you need scripts or CI to call the API without interactive login."
+          />
+        )}
       </div>
 
       <div className="card section-card a-up d5">
-        <h2 style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
-          Sessions
-        </h2>
+        <div className="section-header">
+          <h2 className="section-title">Sessions</h2>
+        </div>
         <p style={{ fontSize: 12.5, color: 'var(--t3)', marginBottom: 16 }}>
           Revoke refresh-token sessions you no longer trust.
         </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {sessions.map((session) => (
-            <div key={session.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>Session #{session.id}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>created {formatLocalDateTime(session.created_at)}</div>
+        {sessions.length ? (
+          <div className="stack-list">
+            {sessions.map((session) => (
+              <div key={session.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 'var(--r-sm)', background: 'var(--elevated)' }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>Session #{session.id}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>created {formatLocalDateTime(session.created_at)}</div>
+                </div>
+                {!session.revoked_at && <button className="btn-ico" onClick={async () => { await revokeSession(session.id); reloadSecurity() }} title="Revoke session">✕</button>}
               </div>
-              {!session.revoked_at && <button className="btn-ico" onClick={async () => { await revokeSession(session.id); reloadSecurity() }} title="Revoke session">✕</button>}
-            </div>
-          ))}
-          {!sessions.length && <p style={{ fontSize: 12.5, color: 'var(--t3)' }}>No active sessions</p>}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon="🛡"
+            title="No active sessions"
+            description="Trusted browser and device sessions appear here so you can revoke them when needed."
+          />
+        )}
       </div>
 
       <div className="card section-card a-up d6" style={{

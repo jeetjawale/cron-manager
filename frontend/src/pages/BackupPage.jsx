@@ -79,13 +79,7 @@ export default function BackupPage() {
       </div>
 
       {result && (
-        <div className="a-up" style={{
-          padding:'10px 14px', borderRadius:'var(--r-md)', marginBottom:20,
-          background: result.ok ? 'var(--green-dim)' : 'var(--red-dim)',
-          color: result.ok ? 'var(--green)' : 'var(--red)',
-          borderLeft: `3px solid ${result.ok ? 'var(--green)' : 'var(--red)'}`,
-          fontSize:13
-        }}>
+        <div className={`a-up result-banner ${result.ok ? 'success' : 'error'}`}>
           {result.ok ? '✓ ' : '✗ '}{result.msg}
         </div>
       )}
@@ -99,7 +93,7 @@ export default function BackupPage() {
         onChange={handleFileChange}
       />
 
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:14 }}>
+      <div className="split-grid">
         <BackupCard
           icon="📤"
           title="Export Jobs"
@@ -130,12 +124,7 @@ export default function BackupPage() {
         <div className="section-header">
           <h3 className="section-title">Expected Backup Format</h3>
         </div>
-        <pre style={{
-          fontFamily:"'JetBrains Mono',monospace", fontSize:12,
-          background:'var(--bg)', borderRadius:'var(--r-md)',
-          padding:'10px 14px', color:'var(--accent-lt)',
-          overflowX:'auto', marginBottom:16
-        }}>{`{
+        <pre className="code-block-card" style={{ marginBottom:16 }}>{`{
   "version": "1.0",
   "count": 2,
   "jobs": [
@@ -150,11 +139,7 @@ export default function BackupPage() {
         <div className="section-header" style={{ marginTop: 8 }}>
           <h3 className="section-title">Webhook URLs</h3>
         </div>
-        <pre style={{
-          fontFamily:"'JetBrains Mono',monospace", fontSize:12,
-          background:'var(--bg)', borderRadius:'var(--r-md)',
-          padding:'10px 14px', color:'var(--accent-lt)', overflowX:'auto'
-        }}>
+        <pre className="code-block-card">
 {`curl -X POST http://localhost:5000/api/webhooks/trigger/<secret>
 
 # From GitHub Actions:

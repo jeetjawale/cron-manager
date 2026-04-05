@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { createJob, updateJob, generateCron, checkCommand, getNodes } from "../api";
+import { ModalShell } from "./AppUI";
 import { BLANK, METHODS } from "./jobModalConfig";
 import {
   Field,
@@ -36,7 +37,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     ok: null,
   });
   const [saving, setSaving] = useState(false);
-  const [ready, setReady] = useState(false);
   const [tab, setTab] = useState(job?.job_type || "shell");
   const [nodes, setNodes] = useState([]);
 
@@ -71,14 +71,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     }, 500);
   }, []);
 
-  useEffect(() => {
-    requestAnimationFrame(() => setReady(true));
-  }, []);
-
-  const close = () => {
-    setReady(false);
-    setTimeout(onClose, 180);
-  };
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const switchTab = (t) => {
     setTab(t);
@@ -148,74 +140,34 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
   };
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 100,
-        background: ready ? "rgba(0,0,0,.65)" : "transparent",
-        backdropFilter: ready ? "blur(4px)" : "none",
-        transition: "all .18s",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-      }}
-      onClick={close}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className={ready ? "a-pop" : ""}
-        style={{
-          width: "100%",
-          maxWidth: 460,
-          background: "var(--surface)",
-          border: "1px solid var(--border-hi)",
-          borderRadius: "var(--r-xl)",
-          overflow: "hidden",
-          boxShadow: "0 24px 60px rgba(0,0,0,.6)",
-          opacity: ready ? 1 : 0,
-        }}
-      >
-        {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "13px 16px 12px",
-            borderBottom: "1px solid var(--border)",
-          }}
-        >
-          <ModalHeaderBadge
-            title={job ? "Edit Job" : "New Job"}
-            subtitle={job ? `ID #${job.id}` : "Schedule a command, HTTP request or SSH job"}
-          />
-          <button className="btn-ico" onClick={close}>
-            <svg
-              width={13}
-              height={13}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
+    <ModalShell
+      title={job ? "Edit Job" : "New Job"}
+      subtitle={job ? `ID #${job.id}` : "Schedule a command, HTTP request, SSH task, or port check"}
+      onClose={onClose}
+      maxWidth={560}
+      footer={() => (
+        <>
+          <button className="btn btn-g" onClick={onClose}>
+            Cancel
           </button>
-        </div>
-
-        {/* Body */}
-        <div
-          style={{
-            padding: "14px 16px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 13,
-            maxHeight: "calc(92vh - 120px)",
-            overflowY: "auto",
-          }}
-        >
+          <button
+            className="btn btn-p"
+            onClick={save}
+            disabled={saving}
+            style={{ minWidth: 92 }}
+          >
+            {saving ? "Saving…" : job ? "Save Changes" : "Create Job"}
+          </button>
+        </>
+      )}
+    >
+        <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
+          <SoftPanel tone="accent" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <ModalHeaderBadge
+              title={job ? "Editing existing job" : "New execution job"}
+              subtitle="Define the trigger, execution mode, retries, dependencies, and notifications in one place."
+            />
+          </SoftPanel>
           <Field label="Job Name">
             <input
               className="inp"
@@ -657,31 +609,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             />
           </div>
         </div>
-
-        {/* Footer */}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 8,
-            padding: "11px 16px",
-            borderTop: "1px solid var(--border)",
-            background: "var(--bg2)",
-          }}
-        >
-          <button className="btn btn-g" onClick={close}>
-            Cancel
-          </button>
-          <button
-            className="btn btn-p"
-            onClick={save}
-            disabled={saving}
-            style={{ minWidth: 92 }}
-          >
-            {saving ? "Saving…" : job ? "Save Changes" : "Create Job"}
-          </button>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

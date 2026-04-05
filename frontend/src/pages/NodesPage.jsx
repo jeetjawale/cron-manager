@@ -1,6 +1,28 @@
 import { useEffect, useState } from 'react'
 import { getNodes, createNode, updateNode, deleteNode, testNode } from '../api'
-import { EmptyState, ModalShell } from '../components/AppUI'
+import { EmptyState, EntityRow, EntityRowCard, MetaPill, ModalShell } from '../components/AppUI'
+
+function nodeStatus(node) {
+  if (node.ssh_key_path) {
+    return {
+      tone: 'green',
+      label: 'Ready',
+      detail: 'Identity key configured for SSH access.',
+    }
+  }
+  if (node.password) {
+    return {
+      tone: 'green',
+      label: 'Ready',
+      detail: 'Password auth configured for SSH access.',
+    }
+  }
+  return {
+    tone: 'red',
+    label: 'Needs credentials',
+    detail: 'Add a password or identity key before using this node in jobs.',
+  }
+}
 
 export default function NodesPage() {
   const [nodes, setNodes]       = useState([])
@@ -96,43 +118,45 @@ export default function NodesPage() {
       )}
 
       <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
-        {nodes.map((n, i) => (
-          <div key={n.id} className={`card a-up d${Math.min(i+1,4)}`} style={{ overflow:'hidden', borderRadius: 18 }}>
-            <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px' }}>
-              <div style={{ flex:1, minWidth:0 }}>
-                <div style={{ fontWeight:600, fontSize:14, marginBottom:4 }}>{n.name}</div>
-                <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-                  <span style={{
-                    fontSize:11, padding:'2px 8px', borderRadius:4,
-                    background:'var(--elevated)', color:'var(--t2)',
-                    fontFamily:"'JetBrains Mono',monospace", whiteSpace:'nowrap'
-                  }}>
-                    {n.username}@{n.host}:{n.port}
-                  </span>
+        {nodes.map((n, i) => {
+          const status = nodeStatus(n)
+          return (
+          <EntityRowCard key={n.id} delay={i + 1}>
+            <EntityRow
+              title={n.name}
+              meta={
+                <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                  <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+                  <MetaPill mono>{n.username}@{n.host}:{n.port}</MetaPill>
                   {n.ssh_key_path ? (
-                    <span style={{ fontSize:11, color:'var(--t3)', display:'flex', alignItems:'center', gap:4 }}>
+                    <MetaPill tone="accent">
                       <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/>
                       </svg>
-                      Using Key File
-                    </span>
+                      Identity key
+                    </MetaPill>
                   ) : n.password ? (
-                    <span style={{ fontSize:11, color:'var(--t3)', display:'flex', alignItems:'center', gap:4 }}>
+                    <MetaPill tone="green">
                       <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
                         <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                       </svg>
-                      Using Password
-                    </span>
+                      Password auth
+                    </MetaPill>
                   ) : (
-                    <span style={{ fontSize:11, color:'var(--red)' }}>No Auth provided</span>
+                    <MetaPill tone="red">No auth configured</MetaPill>
                   )}
+                  <MetaPill tone={status.tone}>{status.label}</MetaPill>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--t3)' }}>
+                    {status.detail}
+                  </div>
                 </div>
-              </div>
-
-              <div style={{ display:'flex', gap:6, flexShrink:0 }}>
+              }
+              actions={
+                <>
                 <button className="btn-ico" onClick={() => ping(n.id)}
-                  disabled={testing[n.id]} title="Test Connection"
+                  disabled={testing[n.id] || status.tone === 'red'} title={status.tone === 'red' ? 'Add credentials before testing' : 'Test Connection'}
                   style={{ color: testing[n.id] ? 'var(--accent)' : 'var(--t3)' }}>
                   {testing[n.id]
                     ? <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ animation:'spin .7s linear infinite' }}>
@@ -159,10 +183,11 @@ export default function NodesPage() {
                     <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2"/>
                   </svg>
                 </button>
-              </div>
-            </div>
-          </div>
-        ))}
+                </>
+              }
+            />
+          </EntityRowCard>
+        )})}
       </div>
 
       {modal && (
@@ -187,9 +212,37 @@ function NodeModal({ node, onClose, onSaved }) {
   const [authMode, setAuthMode]       = useState(node?.ssh_key_path ? 'key' : 'password')
 
   const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState('')
+
+  const validateHost = (value) => {
+    const trimmed = value.trim()
+    if (!trimmed) return 'Host is required.'
+    if (/\s/.test(trimmed)) return 'Host must not contain spaces.'
+    if (trimmed.includes('://')) return 'Enter only a hostname or IP, not a URL.'
+    if (trimmed.includes('/')) return 'Host must not contain path segments.'
+    if (trimmed.includes('@')) return 'Host must not include a username.'
+    return ''
+  }
 
   const save = async () => {
-    if (!name.trim() || !host.trim() || !username.trim()) { alert('Name, Host and Username are required'); return }
+    if (!name.trim() || !host.trim() || !username.trim()) {
+      setFormError('Name, host, and username are required.')
+      return
+    }
+    const hostError = validateHost(host)
+    if (hostError) {
+      setFormError(hostError)
+      return
+    }
+    if (authMode === 'password' && !password.trim()) {
+      setFormError('Enter an SSH password or switch to Identity Key.')
+      return
+    }
+    if (authMode === 'key' && !sshKeyPath.trim()) {
+      setFormError('Enter an SSH private key path or switch to Password.')
+      return
+    }
+    setFormError('')
     setSaving(true)
     try {
       const payloadPassword = password.trim() === '********' ? undefined : password.trim()
@@ -201,7 +254,7 @@ function NodeModal({ node, onClose, onSaved }) {
       node ? await updateNode(node.id, data) : await createNode(data)
       onSaved()
     } catch (e) {
-      alert(e.response?.data?.error || e.message)
+      setFormError(e.response?.data?.error || e.message)
       setSaving(false)
     }
   }
@@ -221,15 +274,21 @@ function NodeModal({ node, onClose, onSaved }) {
         </>
       )}
     >
+          {formError && (
+            <div className="result-banner error">
+              {formError}
+            </div>
+          )}
           <div>
             <label className="lbl">Friendly Name</label>
             <input className="inp" value={name} onChange={e => setName(e.target.value)} placeholder="Production Web Server" />
           </div>
 
-          <div style={{ display:'flex', gap:12 }}>
+          <div className="modal-grid-2">
             <div style={{ flex:2 }}>
               <label className="lbl">Host / IP</label>
               <input className="inp" value={host} onChange={e => setHost(e.target.value)} placeholder="192.168.1.50" />
+              <p className="form-hint">Use a raw hostname or IP like `prod-web-1`, `10.0.0.15`, or `example.internal`.</p>
             </div>
             <div style={{ flex:1 }}>
               <label className="lbl">Port</label>
@@ -242,12 +301,12 @@ function NodeModal({ node, onClose, onSaved }) {
             <input className="inp" value={username} onChange={e => setUsername(e.target.value)} placeholder="root" />
           </div>
 
-          <div style={{ background:'var(--bg2)', padding:'10px 12px', borderRadius:'var(--r-md)', border:'1px solid var(--border)' }}>
-            <div style={{ display:'flex', gap:16, marginBottom:10 }}>
-               <label style={{ fontSize:12, fontWeight:500, display:'flex', alignItems:'center', gap:6, cursor:'pointer' }}>
+          <div className="auth-panel">
+            <div className="auth-toggle-row">
+               <label className={`auth-toggle ${authMode==='password' ? 'active' : ''}`}>
                  <input type="radio" value="password" checked={authMode==='password'} onChange={()=>setAuthMode('password')}/> Password
                </label>
-               <label style={{ fontSize:12, fontWeight:500, display:'flex', alignItems:'center', gap:6, cursor:'pointer' }}>
+               <label className={`auth-toggle ${authMode==='key' ? 'active' : ''}`}>
                  <input type="radio" value="key" checked={authMode==='key'} onChange={()=>setAuthMode('key')}/> Identity Key
                </label>
             </div>
@@ -256,12 +315,17 @@ function NodeModal({ node, onClose, onSaved }) {
               <div>
                 <label className="lbl">SSH Password</label>
                 <input type="password" className="inp" value={password} onChange={e => setPassword(e.target.value)} placeholder="Sup3rSecr3t" />
-                {node?.password && <p style={{ fontSize:11, color:'var(--t3)', marginTop:4 }}>Enter a new password to overwrite the stored one, or leave as ******** to keep it.</p>}
+                {node?.password ? (
+                  <p className="form-hint">Enter a new password to overwrite the stored one, or leave as ******** to keep it.</p>
+                ) : (
+                  <p className="form-hint">Required for password-based SSH auth.</p>
+                )}
               </div>
             ) : (
               <div>
                 <label className="lbl">SSH Private Key Absolute Path</label>
                 <input className="inp" value={sshKeyPath} onChange={e => setSshKeyPath(e.target.value)} placeholder="/home/user/.ssh/id_rsa" />
+                <p className="form-hint">Use an absolute filesystem path available to the backend host.</p>
               </div>
             )}
           </div>
