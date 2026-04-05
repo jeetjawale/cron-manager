@@ -66,6 +66,42 @@ def test_node_port_validation(api):
     assert "port must be an integer" in updated.json()["error"]
 
 
+def test_node_host_validation(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    bad_url = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Bad Host",
+            "host": "https://example.com/path",
+            "port": 22,
+            "username": "root",
+            "password": "secret",
+            "ssh_key_path": "",
+        },
+        token=token,
+    )
+    assert bad_url.status_code == 400
+    assert "host must be a hostname or IP, not a URL" in bad_url.json()["error"]
+
+    bad_user_host = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Bad Host 2",
+            "host": "root@example.com",
+            "port": 22,
+            "username": "root",
+            "password": "secret",
+            "ssh_key_path": "",
+        },
+        token=token,
+    )
+    assert bad_user_host.status_code == 400
+    assert "host must not include a username" in bad_user_host.json()["error"]
+
+
 def test_backup_import_requires_jobs_list(api):
     admin = api.register("admin", "Admin123!")
     assert admin.status_code == 201

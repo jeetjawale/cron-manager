@@ -6,27 +6,20 @@ from models.database import get_connection
 from services.audit import record_audit_event
 from services.auth_helpers import auth_required, get_request_user, request_has_permission
 from services.job_queue import enqueue_pipeline_run, kick_worker_once, request_pipeline_cancel
+from services.pipeline_service import (
+    PipelinePermissionError,
+    PipelineValidationError,
+    ensure_can_modify_pipeline,
+    load_pipeline_payload,
+    pipeline_audit_details,
+    serialize_pipeline,
+)
 
 pipelines_bp = Blueprint("pipelines", __name__)
 
 
 def _utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
-
-
-def _can_modify(user, pipeline):
-    if user["role"] in ("admin", "manager"):
-        return True
-    return pipeline["user_id"] == user["id"]
-
-
-def _pipeline_audit_details(pipeline):
-    steps = json.loads(pipeline.get("steps") or "[]")
-    return {
-        "enabled": bool(pipeline.get("enabled")),
-        "steps": len(steps),
-    }
-
 
 @pipelines_bp.route("/", methods=["GET"])
 @auth_required()
@@ -46,34 +39,36 @@ def get_pipelines():
             (user["id"],),
         ).fetchall()
     conn.close()
-    return jsonify([dict(r) for r in rows])
+    return jsonify([serialize_pipeline(r) for r in rows])
 
 
 @pipelines_bp.route("/", methods=["POST"])
 @auth_required()
 def create_pipeline():
-    d = request.json or {}
     user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
     if not request_has_permission(user, "manage_pipelines"):
         return jsonify({"error": "Permission denied"}), 403
-    name = (d.get("name") or "").strip()
-    if not name:
-        return jsonify({"error": "name is required"}), 400
-    steps = d.get("steps", [])
-    if not isinstance(steps, list):
-        return jsonify({"error": "steps must be a list"}), 400
-    conn = get_connection()
+    try:
+        conn = get_connection()
+        payload = load_pipeline_payload(request.json or {}, conn=conn)
+    except PipelineValidationError as exc:
+        if "conn" in locals():
+            conn.close()
+        return jsonify({"error": str(exc)}), 400
+
     cur = conn.execute(
         """
         INSERT INTO pipelines (user_id, name, steps, enabled)
         VALUES (?, ?, ?, ?)
     """,
-        (user["id"], name, json.dumps(steps), d.get("enabled", 1)),
+        (user["id"], payload["name"], payload["steps"], payload["enabled"]),
     )
     conn.commit()
-    pipeline = dict(conn.execute("SELECT * FROM pipelines WHERE id=?", (cur.lastrowid,)).fetchone())
+    pipeline = serialize_pipeline(
+        conn.execute("SELECT * FROM pipelines WHERE id=?", (cur.lastrowid,)).fetchone()
+    )
     conn.close()
     record_audit_event(
         "pipeline.created",
@@ -81,7 +76,7 @@ def create_pipeline():
         actor=user,
         target_id=pipeline["id"],
         target_name=pipeline["name"],
-        details=_pipeline_audit_details(pipeline),
+        details=pipeline_audit_details(pipeline),
     )
     return jsonify(pipeline), 201
 
@@ -99,29 +94,28 @@ def update_pipeline(pid):
     if not pl:
         conn.close()
         return jsonify({"error": "Not found"}), 404
-    # BUG FIX: any user could edit any pipeline
-    if not _can_modify(user, dict(pl)):
+    pipeline = serialize_pipeline(pl)
+    try:
+        ensure_can_modify_pipeline(user, pipeline)
+    except PipelinePermissionError as exc:
         conn.close()
-        return jsonify({"error": "Permission denied"}), 403
+        return jsonify({"error": str(exc)}), 403
 
-    d = request.json or {}
-    name = (d.get("name") or "").strip()
-    if not name:
+    try:
+        payload = load_pipeline_payload(request.json or {}, existing=pipeline, conn=conn)
+    except PipelineValidationError as exc:
         conn.close()
-        return jsonify({"error": "name is required"}), 400
-    steps = d.get("steps", [])
-    if not isinstance(steps, list):
-        conn.close()
-        return jsonify({"error": "steps must be a list"}), 400
-    before = _pipeline_audit_details(dict(pl))
+        return jsonify({"error": str(exc)}), 400
+
+    before = pipeline_audit_details(pipeline)
     conn.execute(
         """
         UPDATE pipelines SET name=?, steps=?, enabled=? WHERE id=?
     """,
-        (name, json.dumps(steps), d.get("enabled", 1), pid),
+        (payload["name"], payload["steps"], payload["enabled"], pid),
     )
     conn.commit()
-    pipeline = dict(conn.execute("SELECT * FROM pipelines WHERE id=?", (pid,)).fetchone())
+    pipeline = serialize_pipeline(conn.execute("SELECT * FROM pipelines WHERE id=?", (pid,)).fetchone())
     conn.close()
     record_audit_event(
         "pipeline.updated",
@@ -129,7 +123,7 @@ def update_pipeline(pid):
         actor=user,
         target_id=pipeline["id"],
         target_name=pipeline["name"],
-        details={"before": before, "after": _pipeline_audit_details(pipeline)},
+        details={"before": before, "after": pipeline_audit_details(pipeline)},
     )
     return jsonify(pipeline)
 
@@ -147,10 +141,12 @@ def delete_pipeline(pid):
     if not pl:
         conn.close()
         return jsonify({"error": "Not found"}), 404
-    # BUG FIX: any user could delete any pipeline
-    if not _can_modify(user, dict(pl)):
+    pipeline = serialize_pipeline(pl)
+    try:
+        ensure_can_modify_pipeline(user, pipeline)
+    except PipelinePermissionError as exc:
         conn.close()
-        return jsonify({"error": "Permission denied"}), 403
+        return jsonify({"error": str(exc)}), 403
 
     conn.execute("DELETE FROM pipeline_runs WHERE pipeline_id=?", (pid,))
     conn.execute("DELETE FROM pipelines WHERE id=?", (pid,))
@@ -162,7 +158,7 @@ def delete_pipeline(pid):
         actor=user,
         target_id=pl["id"],
         target_name=pl["name"],
-        details=_pipeline_audit_details(dict(pl)),
+        details=pipeline_audit_details(pipeline),
     )
     return jsonify({"message": "deleted"})
 
@@ -180,10 +176,12 @@ def run_pipeline(pid):
     if not pipeline:
         conn.close()
         return jsonify({"error": "Pipeline not found"}), 404
-    # BUG FIX: any user could trigger any pipeline
-    if not _can_modify(user, dict(pipeline)):
+    pipeline = serialize_pipeline(pipeline)
+    try:
+        ensure_can_modify_pipeline(user, pipeline)
+    except PipelinePermissionError as exc:
         conn.close()
-        return jsonify({"error": "Permission denied"}), 403
+        return jsonify({"error": str(exc)}), 403
 
     steps = json.loads(pipeline["steps"] or "[]")
     run_id = conn.execute(
@@ -221,9 +219,11 @@ def get_runs(pid):
     if not pl:
         conn.close()
         return jsonify({"error": "Pipeline not found"}), 404
-    if not _can_modify(user, dict(pl)):
+    try:
+        ensure_can_modify_pipeline(user, serialize_pipeline(pl))
+    except PipelinePermissionError as exc:
         conn.close()
-        return jsonify({"error": "Permission denied"}), 403
+        return jsonify({"error": str(exc)}), 403
     rows = conn.execute(
         """
         SELECT * FROM pipeline_runs WHERE pipeline_id=?
@@ -260,8 +260,10 @@ def cancel_pipeline_run(run_id):
     if not run:
         return jsonify({"error": "Pipeline run not found"}), 404
     run = dict(run)
-    if not _can_modify(user, run):
-        return jsonify({"error": "Permission denied"}), 403
+    try:
+        ensure_can_modify_pipeline(user, run)
+    except PipelinePermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
 
     updates = request_pipeline_cancel(run_id)
     if not updates:
