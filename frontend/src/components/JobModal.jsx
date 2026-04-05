@@ -1,5 +1,14 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createJob, updateJob, generateCron, checkCommand, getNodes } from "../api";
+import { BLANK, METHODS } from "./jobModalConfig";
+import {
+  Field,
+  JobTypeTab,
+  TagsInput,
+  EnvVarsEditor,
+  SoftPanel,
+  ModalHeaderBadge,
+} from "./jobModalShared";
 
 function debounce(fn, ms) {
   let timer;
@@ -9,197 +18,16 @@ function debounce(fn, ms) {
   };
 }
 
-const BLANK = {
-  name: "",
-  command: "",
-  job_type: "shell",
-  http_url: "",
-  http_method: "GET",
-  http_headers: "{}",
-  http_body: "",
-  node_id: "",
-  ssh_host: "",
-  ssh_port: 22,
-  ssh_user: "",
-  ssh_password: "",
-  ssh_key_path: "",
-  cron_expr: "",
-  enabled: 1,
-  depends_on: "",
-  retry_count: 0,
-  retry_delay: 60,
-  timeout_seconds: 0,
-  env_vars: "{}",
-  notify_on_fail: 0,
-  notify_on_recover: 0,
-  tags: "[]",
-};
-
-const Field = ({ label, children }) => (
-  <div>
-    <label className="lbl">{label}</label>
-    {children}
-  </div>
-);
-
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
-
-function TagsInput({ value, onChange }) {
-  const [input, setInput] = useState("");
-  const tags = (() => {
-    try {
-      return JSON.parse(value || "[]");
-    } catch {
-      return [];
-    }
-  })();
-  const add = () => {
-    const t = input.trim().toLowerCase().replace(/\s+/g, "-");
-    if (!t || tags.includes(t)) {
-      setInput("");
-      return;
-    }
-    onChange(JSON.stringify([...tags, t]));
-    setInput("");
-  };
-  const remove = (t) => onChange(JSON.stringify(tags.filter((x) => x !== t)));
-  return (
-    <div>
-      <div
-        style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}
-      >
-        {tags.map((t) => (
-          <span
-            key={t}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              padding: "2px 8px",
-              borderRadius: 10,
-              fontSize: 12,
-              background: "var(--elevated)",
-              color: "var(--t2)",
-              border: "1px solid var(--border)",
-            }}
-          >
-            #{t}
-            <button
-              onClick={() => remove(t)}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                color: "var(--t3)",
-                padding: 0,
-                lineHeight: 1,
-                fontSize: 12,
-              }}
-            >
-              ✕
-            </button>
-          </span>
-        ))}
-      </div>
-      <div style={{ display: "flex", gap: 6 }}>
-        <input
-          className="inp"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="add tag, press Enter"
-          style={{ flex: 1 }}
-        />
-        <button
-          className="btn btn-g"
-          onClick={add}
-          style={{ padding: "7px 12px", fontSize: 12 }}
-        >
-          Add
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function EnvVarsEditor({ value, onChange }) {
-  const [pairs, setPairs] = useState(() => {
-    try {
-      const obj = JSON.parse(value || "{}");
-      return Object.entries(obj).map(([k, v]) => ({ k, v }));
-    } catch {
-      return [];
-    }
-  });
-  const update = (newPairs) => {
-    setPairs(newPairs);
-    const obj = {};
-    newPairs.forEach(({ k, v }) => {
-      if (k.trim()) obj[k.trim()] = v;
-    });
-    onChange(JSON.stringify(obj));
-  };
-  const add = () => update([...pairs, { k: "", v: "" }]);
-  const remove = (i) => update(pairs.filter((_, j) => j !== i));
-  const change = (i, f, v) =>
-    update(pairs.map((p, j) => (j === i ? { ...p, [f]: v } : p)));
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-      {pairs.map(({ k, v }, i) => (
-        <div key={i} style={{ display: "flex", gap: 5, alignItems: "center" }}>
-          <input
-            className="inp mono"
-            value={k}
-            placeholder="KEY"
-            onChange={(e) => change(i, "k", e.target.value)}
-            style={{ flex: 1 }}
-          />
-          <input
-            className="inp mono"
-            value={v}
-            placeholder="value"
-            onChange={(e) => change(i, "v", e.target.value)}
-            style={{ flex: 2 }}
-          />
-          <button
-            className="btn-ico"
-            onClick={() => remove(i)}
-            style={{ flexShrink: 0 }}
-            onMouseOver={(e) => (e.currentTarget.style.color = "var(--red)")}
-            onMouseOut={(e) => (e.currentTarget.style.color = "var(--t3)")}
-          >
-            <svg
-              width={12}
-              height={12}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      ))}
-      <button
-        className="btn btn-g"
-        onClick={add}
-        style={{
-          alignSelf: "flex-start",
-          padding: "5px 12px",
-          fontSize: 12,
-          marginTop: 2,
-        }}
-      >
-        + Add Variable
-      </button>
-    </div>
-  );
-}
-
 export default function JobModal({ job, jobs, onClose, onSaved }) {
   const [form, setForm] = useState(
-    job ? { ...BLANK, ...job, depends_on: job.depends_on || "" } : BLANK,
+    job
+      ? {
+          ...BLANK,
+          ...job,
+          depends_on: job.depends_on || "",
+          ssh_password: typeof job.ssh_password === "string" ? job.ssh_password : "",
+        }
+      : BLANK,
   );
   const [ai, setAi] = useState({
     text: "",
@@ -222,9 +50,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     reason: "",
     warnings: [],
   });
+  const checkCmdRef = useRef(null);
 
-  const checkCmd = useCallback(
-    debounce(async (cmd) => {
+  useEffect(() => {
+    checkCmdRef.current = debounce(async (cmd) => {
       if (!cmd.trim() || cmd.length < 3) {
         setCmdStatus({ blocked: false, reason: "", warnings: [] });
         return;
@@ -239,9 +68,8 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
       } catch {
         /* ignore */
       }
-    }, 500),
-    [],
-  );
+    }, 500);
+  }, []);
 
   useEffect(() => {
     requestAnimationFrame(() => setReady(true));
@@ -319,27 +147,6 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     }
   };
 
-  const T = ({ k, label }) => (
-    <button
-      onClick={() => switchTab(k)}
-      style={{
-        flex: 1,
-        padding: "7px 0",
-        borderRadius: "var(--r-sm)",
-        fontSize: 12.5,
-        fontWeight: 500,
-        cursor: "pointer",
-        fontFamily: "inherit",
-        border: "none",
-        transition: "all .14s",
-        background: tab === k ? "var(--elevated)" : "transparent",
-        color: tab === k ? "var(--t1)" : "var(--t2)",
-      }}
-    >
-      {label}
-    </button>
-  );
-
   return (
     <div
       style={{
@@ -380,48 +187,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             borderBottom: "1px solid var(--border)",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-            <div
-              style={{
-                width: 27,
-                height: 27,
-                borderRadius: "var(--r-sm)",
-                background: "var(--accent-dim)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <svg
-                width={13}
-                height={13}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="var(--accent-lt)"
-                strokeWidth="2"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12,6 12,12 16,14" />
-              </svg>
-            </div>
-            <div>
-              <p
-                style={{
-                  fontWeight: 600,
-                  fontSize: 13.5,
-                  color: "var(--t1)",
-                  lineHeight: 1.2,
-                }}
-              >
-                {job ? "Edit Job" : "New Job"}
-              </p>
-              <p style={{ fontSize: 11, color: "var(--t3)" }}>
-                {job
-                  ? `ID #${job.id}`
-                  : "Schedule a command, HTTP request or SSH job"}
-              </p>
-            </div>
-          </div>
+          <ModalHeaderBadge
+            title={job ? "Edit Job" : "New Job"}
+            subtitle={job ? `ID #${job.id}` : "Schedule a command, HTTP request or SSH job"}
+          />
           <button className="btn-ico" onClick={close}>
             <svg
               width={13}
@@ -469,10 +238,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                 gap: 2,
               }}
             >
-              <T k="shell" label="🖥 Shell" />
-              <T k="http" label="🌐 HTTP" />
-              <T k="ssh" label="🔐 SSH" />
-              <T k="port" label="🔌 Port" />
+              <JobTypeTab active={tab === "shell"} label="🖥 Shell" onClick={() => switchTab("shell")} />
+              <JobTypeTab active={tab === "http"} label="🌐 HTTP" onClick={() => switchTab("http")} />
+              <JobTypeTab active={tab === "ssh"} label="🔐 SSH" onClick={() => switchTab("ssh")} />
+              <JobTypeTab active={tab === "port"} label="🔌 Port" onClick={() => switchTab("port")} />
             </div>
           </div>
 
@@ -485,45 +254,26 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                   value={form.command}
                   onChange={(e) => {
                     set("command", e.target.value);
-                    checkCmd(e.target.value);
+                    checkCmdRef.current?.(e.target.value);
                   }}
                   placeholder="/usr/bin/backup.sh"
                 />
               </Field>
+              <SoftPanel tone="green" style={{ fontSize: 12 }}>
+                Shell jobs run in an isolated Docker sandbox with CPU, memory,
+                and PID limits. Host mounts and outbound network access are disabled.
+              </SoftPanel>
               {cmdStatus.blocked && (
-                <div
-                  className="a-in"
-                  style={{
-                    padding: "9px 12px",
-                    borderRadius: "var(--r-md)",
-                    background: "var(--red-dim)",
-                    borderLeft: "3px solid var(--red)",
-                    fontSize: 12.5,
-                    color: "var(--red)",
-                  }}
-                >
+                <SoftPanel className="a-in" tone="red" style={{ fontSize: 12.5 }}>
                   ⛔ {cmdStatus.reason}
-                </div>
+                </SoftPanel>
               )}
               {cmdStatus.warnings.length > 0 && !cmdStatus.blocked && (
-                <div
-                  className="a-in"
-                  style={{
-                    padding: "9px 12px",
-                    borderRadius: "var(--r-md)",
-                    background: "var(--amber-dim)",
-                    borderLeft: "3px solid var(--amber)",
-                    fontSize: 12.5,
-                    color: "var(--amber)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 3,
-                  }}
-                >
+                <SoftPanel className="a-in" tone="amber" style={{ fontSize: 12.5, display: "flex", flexDirection: "column", gap: 3 }}>
                   {cmdStatus.warnings.map((w, i) => (
                     <div key={i}>⚠️ {w}</div>
                   ))}
-                </div>
+                </SoftPanel>
               )}
             </>
           )}
@@ -673,31 +423,15 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                   placeholder="80"
                 />
               </Field>
-              <div
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: "var(--r-md)",
-                  background: "rgba(61,214,140,.07)",
-                  border: "1px solid rgba(61,214,140,.2)",
-                  fontSize: 12,
-                  color: "var(--t2)",
-                }}
-              >
+              <SoftPanel tone="green" style={{ fontSize: 12 }}>
                 Checks if TCP port is open. Succeeds if port responds, fails if
                 closed.
-              </div>
+              </SoftPanel>
             </>
           )}
 
           {/* AI Cron */}
-          <div
-            style={{
-              background: "rgba(91,95,199,.07)",
-              border: "1px solid rgba(91,95,199,.18)",
-              borderRadius: "var(--r-md)",
-              padding: 11,
-            }}
-          >
+          <SoftPanel tone="accent" style={{ padding: 11 }}>
             <p
               style={{
                 fontSize: 10.5,
@@ -758,7 +492,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                 {ai.hint}
               </p>
             )}
-          </div>
+          </SoftPanel>
 
           <Field label="Cron Expression">
             <input

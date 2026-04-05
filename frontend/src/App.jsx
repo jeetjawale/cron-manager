@@ -5,19 +5,21 @@ import {
   useLocation,
   Navigate,
 } from "react-router-dom";
-import { useEffect, useState } from "react";
-import { useAuth } from "./context/AuthContext";
-import DashboardPage from "./pages/DashboardPage";
-import JobsPage from "./pages/JobsPage";
-import ExecutionsPage from "./pages/ExecutionsPage";
-import TimelinePage from "./pages/TimelinePage";
-import BackupPage from "./pages/BackupPage";
-import LoginPage from "./pages/LoginPage";
-import PipelinesPage from "./pages/PipelinesPage";
-import NodesPage from "./pages/NodesPage";
-import UsersPage from "./pages/UsersPage";
-import OnboardingPage from "./pages/OnboardingPage";
-import AccountPage from "./pages/AccountPage";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { useAuth } from "./context/useAuth";
+
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const JobsPage = lazy(() => import("./pages/JobsPage"));
+const ExecutionsPage = lazy(() => import("./pages/ExecutionsPage"));
+const TimelinePage = lazy(() => import("./pages/TimelinePage"));
+const BackupPage = lazy(() => import("./pages/BackupPage"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const PipelinesPage = lazy(() => import("./pages/PipelinesPage"));
+const NodesPage = lazy(() => import("./pages/NodesPage"));
+const UsersPage = lazy(() => import("./pages/UsersPage"));
+const OnboardingPage = lazy(() => import("./pages/OnboardingPage"));
+const AccountPage = lazy(() => import("./pages/AccountPage"));
+const AuditLogPage = lazy(() => import("./pages/AuditLogPage"));
 
 const NAV = [
   {
@@ -49,55 +51,38 @@ const NAV = [
   },
 ];
 
+function PageLoader() {
+  return <div className="skel" style={{ height: 160 }} />;
+}
+
 function Layout() {
-  const { user, role, logout, theme, toggleTheme } = useAuth();
+  const { user, role, can, logout, theme, toggleTheme } = useAuth();
   const loc = useLocation();
   const [t, setT] = useState(new Date());
+  const homeRoute = can("view_analytics") ? <DashboardPage /> : <Navigate to="/jobs" replace />;
 
   useEffect(() => {
     const i = setInterval(() => setT(new Date()), 1000);
     return () => clearInterval(i);
   }, []);
 
+  const baseNav = can("view_analytics") ? NAV : NAV.filter((item) => item.to !== "/");
+  const navItems = can("view_audit_log")
+    ? [
+        ...baseNav,
+        {
+          to: "/audit",
+          label: "Audit",
+          d: "M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z M9 12l2 2 4-4",
+        },
+      ]
+    : baseNav;
+
   return (
-    <div
-      style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}
-    >
-      <nav
-        style={{
-          height: 48,
-          display: "flex",
-          alignItems: "center",
-          padding: "0 20px",
-          gap: 4,
-          background: "var(--bg2)",
-          borderBottom: "1px solid var(--border)",
-          position: "sticky",
-          top: 0,
-          zIndex: 50,
-          backdropFilter: "blur(10px)",
-        }}
-      >
-        {/* Logo */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            marginRight: 16,
-          }}
-        >
-          <div
-            style={{
-              width: 26,
-              height: 26,
-              borderRadius: 7,
-              background: "var(--accent)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
+    <div className="app-shell">
+      <nav className="app-nav">
+        <div className="app-brand">
+          <div className="app-brand-badge">
             <svg
               width={14}
               height={14}
@@ -110,32 +95,22 @@ function Layout() {
               <polyline points="12,6 12,12 16,14" />
             </svg>
           </div>
-          <span
-            style={{ fontWeight: 600, fontSize: 14.5, letterSpacing: "-.3px" }}
-          >
-            cron<span style={{ color: "var(--accent)" }}>manager</span>
-          </span>
+          <div className="app-brand-text">
+            <span className="app-brand-name">
+              cron<span style={{ color: "var(--accent-lt)" }}>manager</span>
+            </span>
+            <span className="app-brand-kicker">Control Panel</span>
+          </div>
         </div>
 
-        {/* Nav links */}
-        {NAV.map(({ to, label, d }) => (
+        {navItems.map(({ to, label, d }) => (
           <NavLink
             key={to}
             to={to}
             end
-            style={({ isActive }) => ({
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "4px 10px",
-              borderRadius: "var(--r-sm)",
-              fontSize: 13,
-              fontWeight: isActive ? 500 : 400,
-              textDecoration: "none",
-              transition: "all .15s",
-              color: isActive ? "var(--t1)" : "var(--t2)",
-              background: isActive ? "var(--elevated)" : "transparent",
-            })}
+            className={({ isActive }) =>
+              `app-nav-link${isActive ? " active" : ""}`
+            }
           >
             <svg
               width={13}
@@ -153,23 +128,8 @@ function Layout() {
           </NavLink>
         ))}
 
-        {/* Right side */}
-        <div
-          style={{
-            marginLeft: "auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {/* Clock */}
-          <span
-            style={{
-              fontFamily: "'JetBrains Mono',monospace",
-              fontSize: 11.5,
-              color: "var(--t3)",
-            }}
-          >
+        <div className="app-toolbar">
+          <span className="app-clock">
             {t.toLocaleTimeString([], {
               hour: "2-digit",
               minute: "2-digit",
@@ -177,7 +137,6 @@ function Layout() {
             })}
           </span>
 
-          {/* Theme toggle */}
           <button
             className="btn-ico"
             onClick={toggleTheme}
@@ -216,22 +175,12 @@ function Layout() {
             )}
           </button>
 
-          {/* Only admins can manage users */}
           {role === "admin" && (
             <NavLink
               to="/users"
-              style={({ isActive }) => ({
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "4px 10px",
-                borderRadius: "var(--r-sm)",
-                fontSize: 13,
-                textDecoration: "none",
-                transition: "all .15s",
-                color: isActive ? "var(--t1)" : "var(--t2)",
-                background: isActive ? "var(--elevated)" : "transparent",
-              })}
+              className={({ isActive }) =>
+                `app-nav-link${isActive ? " active" : ""}`
+              }
             >
               <svg
                 width={13}
@@ -250,13 +199,9 @@ function Layout() {
             </NavLink>
           )}
 
-          {/* Role badge in navbar */}
           <div
+            className="app-role-pill"
             style={{
-              fontSize: 10.5,
-              padding: "2px 8px",
-              borderRadius: 10,
-              fontWeight: 600,
               background:
                 role === "admin"
                   ? "var(--accent-dim)"
@@ -269,31 +214,25 @@ function Layout() {
                   : role === "manager"
                     ? "var(--amber)"
                     : "var(--green)",
+              borderColor:
+                role === "admin"
+                  ? "rgba(106,169,255,.22)"
+                  : role === "manager"
+                    ? "rgba(244,184,96,.22)"
+                    : "rgba(61,214,140,.22)",
             }}
           >
             {role}
           </div>
 
-          {/* Username */}
           <span style={{ fontSize: 12, color: "var(--t2)" }}>{user}</span>
 
-          {/* Account / notification settings */}
           <NavLink
             to="/account"
             title="Account settings"
-            style={({ isActive }) => ({
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 28,
-              height: 28,
-              borderRadius: "var(--r-sm)",
-              background: isActive ? "var(--elevated)" : "transparent",
-              color: isActive ? "var(--t1)" : "var(--t2)",
-              border: "none",
-              cursor: "pointer",
-              transition: "all .15s",
-            })}
+            className={({ isActive }) =>
+              `app-nav-link${isActive ? " active" : ""}`
+            }
           >
             <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -301,7 +240,6 @@ function Layout() {
             </svg>
           </NavLink>
 
-          {/* Logout */}
           <button className="btn-ico" onClick={logout} title="Logout">
             <svg
               width={13}
@@ -322,60 +260,63 @@ function Layout() {
       <main
         key={loc.pathname}
         className="a-up"
-        style={{
-          flex: 1,
-          maxWidth: 960,
-          width: "100%",
-          margin: "0 auto",
-          padding: "28px 20px",
-        }}
+        style={{ flex: 1 }}
       >
-        <Routes>
-          <Route path="/" element={<DashboardPage />} />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/pipelines" element={<PipelinesPage />} />
-          <Route path="/nodes" element={<NodesPage />} />
-          <Route path="/timeline" element={<TimelinePage />} />
-          <Route path="/executions" element={<ExecutionsPage />} />
-          <Route path="/backup" element={<BackupPage />} />
-          <Route path="/users" element={<UsersPage />} />
-          <Route path="/account" element={<AccountPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <div className="app-main">
+          <Routes>
+            <Route path="/" element={homeRoute} />
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/pipelines" element={<PipelinesPage />} />
+            <Route path="/nodes" element={<NodesPage />} />
+            <Route path="/timeline" element={<TimelinePage />} />
+            <Route path="/executions" element={<ExecutionsPage />} />
+            <Route path="/backup" element={<BackupPage />} />
+            <Route path="/audit" element={<AuditLogPage />} />
+            <Route path="/users" element={<UsersPage />} />
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
       </main>
     </div>
   );
 }
 
 export default function App() {
-  const { token, loading, role, onboarded } = useAuth();
+  const { token, loading, onboarded } = useAuth();
 
   if (loading) return null;
 
   if (!token) {
     return (
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </Suspense>
     );
   }
 
   // Show onboarding if not completed yet (stored in DB, cached in localStorage)
   if (!onboarded) {
     return (
-      <Routes>
-        <Route path="/onboarding" element={<OnboardingPage />} />
-        <Route path="*" element={<Navigate to="/onboarding" replace />} />
-      </Routes>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/onboarding" element={<OnboardingPage />} />
+          <Route path="*" element={<Navigate to="/onboarding" replace />} />
+        </Routes>
+      </Suspense>
     );
   }
 
   return (
-    <Routes>
-      <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="/onboarding" element={<Navigate to="/" replace />} />
-      <Route path="*" element={<Layout />} />
-    </Routes>
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/onboarding" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Layout />} />
+      </Routes>
+    </Suspense>
   );
 }
