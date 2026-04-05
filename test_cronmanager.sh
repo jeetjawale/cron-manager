@@ -48,6 +48,18 @@ DELETE() {
   [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   HTTP_STATUS=$(curl "${args[@]}"); CM_BODY=$(cat /tmp/cm_body)
 }
+GET_APIKEY() {
+  local path="$1" api_key="$2"
+  HTTP_STATUS=$(curl -s -o /tmp/cm_body -w "%{http_code}" "${BASE}${path}" -H "X-API-Key: ${api_key}")
+  CM_BODY=$(cat /tmp/cm_body)
+}
+POST_APIKEY() {
+  local path="$1" body="${2:-{\}}" api_key="$3"
+  HTTP_STATUS=$(curl -s -o /tmp/cm_body -w "%{http_code}" -X POST \
+    -H "Content-Type: application/json" -H "X-API-Key: ${api_key}" \
+    -d "$body" "${BASE}${path}")
+  CM_BODY=$(cat /tmp/cm_body)
+}
 
 jq() { echo "$CM_BODY" | python3 -c "import sys,json; d=json.load(sys.stdin); print($1)" 2>/dev/null || echo ""; }
 
@@ -68,9 +80,9 @@ GET /api/health
 # ════════════════════════════════════════════════════════════
 hdr "1. Input validation (tested before rate-limit budget runs out)"
 POST /api/auth/register '{"username":"x","password":"abc"}' "" "1.2.3.4"
-want_status "short password (≥6 chars required) → 400" 400
+want_status "weak password rejected → 400" 400
 
-POST /api/auth/register '{"username":"ab","password":"password1"}' "" "1.2.3.5"
+POST /api/auth/register '{"username":"ab","password":"Password1!"}' "" "1.2.3.5"
 want_status "short username (≥3 chars required) → 400" 400
 
 POST /api/auth/login '{}'
@@ -81,29 +93,34 @@ want_status "login blank creds → 400" 400
 
 # ════════════════════════════════════════════════════════════
 hdr "2. Register users"
-POST /api/auth/register '{"username":"admin","password":"admin123","admin_code":"admincode123"}'
+POST /api/auth/register '{"username":"admin","password":"Admin123!"}'
 want_status "register admin (201)" 201
 want_val    "first user → admin role" "d['role']" "admin"
 want_val    "onboarded=False on register" "str(d.get('onboarded'))" "False"
 ADMIN_TOKEN=$(jq "d['token']")
 
-POST /api/auth/register '{"username":"alice","password":"alice123"}'
+POST /api/auth/register '{"username":"alice","password":"Alice123!"}'
 want_status "register alice (201)" 201
 want_val    "second user → user role" "d['role']" "user"
 ALICE_TOKEN=$(jq "d['token']")
 
-POST /api/auth/register '{"username":"bob","password":"bob123","admin_code":"admincode123"}'
-want_status "register bob with admin code (201)" 201
-want_val    "admin code → admin role" "d['role']" "admin"
+POST /api/auth/invites '{"role":"manager","email":"bob@example.com","expires_hours":72}' "$ADMIN_TOKEN"
+want_status "admin creates invite (201)" 201
+want_key    "invite token returned" "token"
+BOB_INVITE=$(jq "d['token']")
+
+POST /api/auth/register "{\"username\":\"bob\",\"password\":\"Bob123!\",\"invite_token\":\"${BOB_INVITE}\"}"
+want_status "register bob with invite (201)" 201
+want_val    "invite grants manager role" "d['role']" "manager"
 BOB_TOKEN=$(jq "d['token']")
 
 # Duplicate (fake IP to avoid rate limit)
-POST /api/auth/register '{"username":"admin","password":"anything"}' "" "9.8.7.6"
+POST /api/auth/register '{"username":"admin","password":"Anything1!"}' "" "9.8.7.6"
 want_status "duplicate username → 409" 409
 
 # ════════════════════════════════════════════════════════════
 hdr "3. Login"
-POST /api/auth/login '{"username":"admin","password":"admin123"}'
+POST /api/auth/login '{"username":"admin","password":"Admin123!"}'
 want_status "login (200)" 200
 want_val    "returns admin role" "d['role']" "admin"
 want_key    "returns permissions list" "permissions"
@@ -124,7 +141,7 @@ done
 POST /api/auth/login '{"username":"admin","password":"bad"}' "" "10.0.0.99"
 want_status "login lockout fires (429)" 429
 
-POST /api/auth/login '{"username":"admin","password":"admin123"}'
+POST /api/auth/login '{"username":"admin","password":"Admin123!"}'
 want_status "real IP is unaffected (200)" 200
 ADMIN_TOKEN=$(jq "d['token']")
 
@@ -162,7 +179,7 @@ want_status "invalid role name → 400" 400
 PUT "/api/auth/users/${ALICE_ID}/role" '{"role":"manager"}' "$ALICE_TOKEN"
 want_status "regular user cannot change roles (403)" 403
 
-POST /api/auth/login '{"username":"bob","password":"bob123"}'
+POST /api/auth/login '{"username":"bob","password":"Bob123!"}'
 MGR_TOKEN=$(jq "d['token']")
 want_val "manager login after promotion" "d['role']" "manager"
 
@@ -273,8 +290,11 @@ POST /api/jobs/ '{"name":"Fast Echo","command":"echo val_is_$TEST_VAR","job_type
 FAST_JOB_ID=$(jq "d['id']")
 
 POST "/api/jobs/${FAST_JOB_ID}/run" '{}' "$ADMIN_TOKEN"
-want_status "manual run returns started (200)" 200
-want_val    "run_now returns status=started" "d['status']" "started"
+want_status "manual run returns queued (200)" 200
+want_val    "run_now returns status=queued" "d['status']" "queued"
+FAST_QUEUE_ID=$(jq "d['queue_id']")
+QUEUE_ID_PRESENT=$(jq "'queue_id' in d")
+[ "$QUEUE_ID_PRESENT" = "True" ] && ok "queue_id returned for async run" || fail "queue_id missing from async run"
 want_key    "run_now returns job_id" "job_id"
 note "Waiting 3s for async execution to complete..."
 sleep 3
@@ -323,8 +343,8 @@ POST /api/jobs/ '{"name":"Retry Test","command":"exit 1","job_type":"shell","cro
 RETRY_JOB_ID=$(jq "d['id']")
 note "Running job with retry_count=2, retry_delay=1s (takes ~5s async)..."
 POST "/api/jobs/${RETRY_JOB_ID}/run" '{}' "$ADMIN_TOKEN"
-want_status "retry job returns started (200)" 200
-want_val    "run_now status=started" "d['status']" "started"
+want_status "retry job returns queued (200)" 200
+want_val    "run_now status=queued" "d['status']" "queued"
 sleep 7
 # Should have 3 execution records (1 initial + 2 retries)
 GET "/api/executions/job/${RETRY_JOB_ID}" "$ADMIN_TOKEN"
@@ -414,7 +434,7 @@ want_status "alice cannot update admin pipeline (403)" 403
 hdr "21. Pipeline — Run & run history"
 note "Running pipeline (~2s)..."
 POST "/api/pipelines/${PIPELINE_ID}/run" '{}' "$ADMIN_TOKEN"
-want_status "run pipeline (200)" 200; want_key "returns run_id" "run_id"
+want_status "run pipeline (200)" 200; want_key "returns run_id" "run_id"; want_val "pipeline queued" "d['status']" "queued"
 
 POST "/api/pipelines/${PIPELINE_ID}/run" '{}' "$ALICE_TOKEN"
 want_status "alice cannot run admin pipeline (403)" 403
@@ -451,7 +471,7 @@ WHS=$(jq "d['webhook_secret']"); note "Secret: ${WHS:0:12}..."
 
 POST "/api/webhooks/trigger/${WHS}"
 want_status "trigger webhook (no auth, 200)" 200
-want_key    "trigger returns status=started" "started"
+want_key    "trigger returns status=queued" "queued"
 want_key    "triggered_by=webhook" "webhook"
 
 POST /api/webhooks/trigger/invalid-secret-xyz
@@ -505,17 +525,17 @@ CM_BODY=$(cat /tmp/cm_badge)
 
 # ════════════════════════════════════════════════════════════
 hdr "26. Logout & token blocklist"
-POST /api/auth/login '{"username":"alice","password":"alice123"}'
+POST /api/auth/login '{"username":"alice","password":"Alice123!"}'
 TT=$(jq "d['token']")
 GET /api/auth/me "$TT"; want_status "temp token works (200)" 200
 POST /api/auth/logout '{}' "$TT"; want_status "logout (200)" 200
 GET /api/auth/me "$TT"; want_status "revoked token rejected (401)" 401
-POST /api/auth/login '{"username":"alice","password":"alice123"}'
+POST /api/auth/login '{"username":"alice","password":"Alice123!"}'
 ALICE_TOKEN=$(jq "d['token']"); want_val "new login works after logout" "d['username']" "alice"
 
 # ════════════════════════════════════════════════════════════
 hdr "27. Onboarding flow"
-POST /api/auth/register '{"username":"newguy","password":"newguy123"}' "" "5.6.7.8"
+POST /api/auth/register '{"username":"newguy","password":"Newguy123!"}' "" "5.6.7.8"
 want_status "register newguy (201)" 201
 NT=$(jq "d['token']")
 [ "$(jq "str(d.get('onboarded'))")" = "False" ] && ok "new user starts un-onboarded" || fail "expected onboarded=False"
@@ -530,7 +550,49 @@ POST "/api/auth/onboarding/reset/${NGI}" '{}' "$ADMIN_TOKEN"
 want_status "admin reset onboarding (200)" 200
 
 # ════════════════════════════════════════════════════════════
-hdr "28. Delete user & orphan handling"
+hdr "28. Invites, API keys, sessions, and password reset"
+GET /api/auth/invites "$ADMIN_TOKEN"
+want_status "admin can list invites (200)" 200
+GET /api/auth/invites "$ALICE_TOKEN"
+want_status "regular user cannot list invites (403)" 403
+
+POST /api/auth/api-keys '{"name":"suite-key","permissions":["view_own_jobs","edit_jobs"]}' "$ADMIN_TOKEN"
+want_status "create API key (201)" 201
+want_key    "plaintext api_key returned once" "api_key"
+ADMIN_API_KEY=$(jq "d['api_key']")
+
+GET_APIKEY /api/auth/me "$ADMIN_API_KEY"
+want_status "API key can access /me (200)" 200
+want_val    "API key /me returns username" "d['username']" "admin"
+
+GET_APIKEY /api/jobs/ "$ADMIN_API_KEY"
+want_status "API key can list jobs (200)" 200
+
+GET /api/auth/sessions "$ADMIN_TOKEN"
+want_status "list refresh-token sessions (200)" 200
+SESSION_COUNT=$(jq "len(d)")
+[ "$SESSION_COUNT" -gt 0 ] && ok "session list returned $SESSION_COUNT session(s)" || fail "expected at least one session"
+SESSION_ID=$(jq "d[0]['id']")
+DELETE "/api/auth/sessions/${SESSION_ID}" "$ADMIN_TOKEN"
+want_status "revoke refresh-token session (200)" 200
+
+POST /api/auth/password-reset/request '{"username":"admin"}'
+want_status "password reset request (200)" 200
+want_key    "debug reset token returned" "reset_token"
+RESET_TOKEN=$(jq "d['reset_token']")
+
+POST /api/auth/password-reset/confirm "{\"token\":\"${RESET_TOKEN}\",\"new_password\":\"Admin456!\"}"
+want_status "password reset confirm (200)" 200
+
+POST /api/auth/login '{"username":"admin","password":"Admin123!"}'
+want_status "old password no longer works after reset (401)" 401
+
+POST /api/auth/login '{"username":"admin","password":"Admin456!"}'
+want_status "new password works after reset (200)" 200
+ADMIN_TOKEN=$(jq "d['token']")
+
+# ════════════════════════════════════════════════════════════
+hdr "29. Delete user & orphan handling"
 GET /api/auth/users "$ADMIN_TOKEN"
 AID=$(jq "next(u['id'] for u in d if u['username']=='alice')")
 ADMID=$(jq "next(u['id'] for u in d if u['username']=='admin')")
@@ -552,7 +614,7 @@ DELETE "/api/auth/users/${AID}" "$ADMIN_TOKEN"
 want_status "delete nonexistent user (404)" 404
 
 # ════════════════════════════════════════════════════════════
-hdr "29. AI Cron Generator"
+hdr "30. AI Cron Generator"
 POST /api/ai/cron '{"text":"every day at midnight"}'
 want_status "AI endpoint requires auth (401)" 401
 
@@ -562,7 +624,7 @@ elif [ "$HTTP_STATUS" = "503" ]; then skip "AI cron generator — ANTHROPIC_API_
 else fail "AI endpoint returned $HTTP_STATUS: $CM_BODY"; fi
 
 # ════════════════════════════════════════════════════════════
-hdr "30. Notification settings (AccountPage endpoints)"
+hdr "31. Notification settings (AccountPage endpoints)"
 # GET — defaults are empty strings
 GET /api/auth/me/notifications "$ADMIN_TOKEN"
 want_status "GET notifications (200)" 200
@@ -600,7 +662,7 @@ want_val "email cleared" "d['email']" ""
 want_val "telegram_chat_id cleared" "d['telegram_chat_id']" ""
 
 # ════════════════════════════════════════════════════════════
-hdr "31. Cron expression validation"
+hdr "32. Cron expression validation"
 # Invalid: not enough fields
 POST /api/jobs/ '{"name":"Bad Cron","command":"echo x","job_type":"shell","cron_expr":"* * * *","enabled":0,"tags":"[]","env_vars":"{}","retry_count":0,"retry_delay":60,"timeout_seconds":0,"notify_on_fail":0,"notify_on_recover":0}' "$ADMIN_TOKEN"
 want_status "4-field cron rejected (400)" 400
@@ -622,7 +684,7 @@ DELETE "/api/jobs/${STEP_JOB_ID}" "$ADMIN_TOKEN"
 want_status "cleanup step cron job (200)" 200
 
 # ════════════════════════════════════════════════════════════
-hdr "32. Job cancellation"
+hdr "33. Job cancellation"
 # Start a long-running job
 POST /api/jobs/ '{"name":"CancelTest","command":"sleep 30","job_type":"shell","cron_expr":"* * * * *","enabled":0,"tags":"[]","env_vars":"{}","retry_count":0,"retry_delay":60,"timeout_seconds":0,"notify_on_fail":0,"notify_on_recover":0}' "$ADMIN_TOKEN"
 want_status "create cancellable job (201)" 201
@@ -653,7 +715,7 @@ DELETE "/api/jobs/${CANCEL_JOB_ID}" "$ADMIN_TOKEN" 2>/dev/null || true
 DELETE "/api/jobs/${ADMIN_SLEEP_ID}" "$ADMIN_TOKEN" 2>/dev/null || true
 
 # ════════════════════════════════════════════════════════════
-hdr "33. Concurrent run protection"
+hdr "34. Concurrent run protection"
 POST /api/jobs/ '{"name":"LongJob","command":"sleep 5","job_type":"shell","cron_expr":"* * * * *","enabled":0,"tags":"[]","env_vars":"{}","retry_count":0,"retry_delay":60,"timeout_seconds":10,"notify_on_fail":0,"notify_on_recover":0}' "$ADMIN_TOKEN"
 want_status "create long job (201)" 201
 LONG_JOB_ID=$(jq "d['id']")
@@ -673,6 +735,21 @@ ok "concurrent duplicate was silently skipped by executor (no crash)"
 
 POST "/api/jobs/${LONG_JOB_ID}/cancel" '{}' "$ADMIN_TOKEN" 2>/dev/null || true
 DELETE "/api/jobs/${LONG_JOB_ID}" "$ADMIN_TOKEN" 2>/dev/null || true
+
+# ════════════════════════════════════════════════════════════
+hdr "35. Live events and secret handling"
+GET "/api/executions/job/${FAST_JOB_ID}/live?queue_id=${FAST_QUEUE_ID}" "$ADMIN_TOKEN"
+want_status "live events endpoint works (200)" 200
+LIVE_EVENT_COUNT=$(jq "len(d)")
+[ "$LIVE_EVENT_COUNT" -gt 0 ] && ok "live events captured for worker run" || fail "expected live log events for queued run"
+
+GET "/api/jobs/" "$ADMIN_TOKEN"
+ENV_STORED=$(jq "next(j['env_vars'] for j in d if j['id']==${FAST_JOB_ID})")
+echo "$ENV_STORED" | grep -q "TEST_VAR" && ok "env_vars decrypted for authorized UI/API reads" || fail "env_vars not readable through API"
+
+GET /api/backup/export "$ADMIN_TOKEN"
+HAS_ENV=$(jq "any('env_vars' in j for j in d.get('jobs',[]))")
+[ "$HAS_ENV" = "False" ] && ok "backup export does not leak env_vars" || fail "backup export leaked env_vars"
 
 
 
