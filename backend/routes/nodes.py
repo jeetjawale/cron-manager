@@ -10,7 +10,7 @@ from services.node_service import (
     node_audit_details,
     serialize_node,
 )
-from services.ssh_credentials import materialize_private_key, load_accessible_credential
+from services.ssh_credentials import load_accessible_credential, materialize_private_key
 
 nodes_bp = Blueprint("nodes", __name__)
 

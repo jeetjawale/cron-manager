@@ -2,9 +2,13 @@ from pathlib import Path
 
 from config import Config
 from models.database import get_connection
+
 from services.executor import encrypt_field, require_field_encryption
 from services.sanitizer import sanitize_command
-from services.ssh_credentials import SSHCredentialPermissionError, load_accessible_credential
+from services.ssh_credentials import (
+    SSHCredentialPermissionError,
+    load_accessible_credential,
+)
 
 
 class JobValidationError(Exception):

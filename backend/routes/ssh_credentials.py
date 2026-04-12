@@ -6,7 +6,6 @@ from services.ssh_credentials import (
     SSHCredentialPermissionError,
     SSHCredentialValidationError,
     ensure_can_use_credential,
-    load_accessible_credential,
     load_credential_payload,
     serialize_credential,
 )

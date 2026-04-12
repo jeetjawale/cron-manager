@@ -5,7 +5,12 @@ import tempfile
 from contextlib import contextmanager, suppress
 
 from models.database import get_connection
-from services.execution_crypto import decrypt_field, encrypt_field, require_field_encryption
+
+from services.execution_crypto import (
+    decrypt_field,
+    encrypt_field,
+    require_field_encryption,
+)
 
 
 class SSHCredentialValidationError(ValueError):
