@@ -35,6 +35,7 @@ COMPILED = [re.compile(p, re.IGNORECASE) for p in BLOCKED_PATTERNS]
 
 # Max command length
 MAX_CMD_LENGTH = 2048
+COMPLEX_SHELL_PATTERN = re.compile(r"(\&\&|\|\||[|;<>]|`|\$\(|\r|\n|\x00)")
 
 
 def sanitize_command(command: str) -> tuple[bool, str]:
@@ -55,6 +56,11 @@ def sanitize_command(command: str) -> tuple[bool, str]:
             return False, f"Command contains blocked pattern: {pattern.pattern}"
 
     return True, ""
+
+
+def requires_shell_parsing(command: str) -> bool:
+    """Return True when the command needs a shell to interpret it."""
+    return bool(COMPLEX_SHELL_PATTERN.search(command or ""))
 
 
 def get_warnings(command: str) -> list[str]:

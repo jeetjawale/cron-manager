@@ -2,6 +2,7 @@ import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from html import escape
 
 import requests
 from config import Config
@@ -15,7 +16,7 @@ def notify(message: str):
     _email(message, Config.SMTP_TO)
 
 
-def notify_user(message: str, user: dict):
+def notify_user(message: str, user: dict, *, allow_global_fallback: bool = True):
     """Send to a specific user's configured channels.
     Falls back to global config if the user has no contact details set.
     """
@@ -33,8 +34,10 @@ def notify_user(message: str, user: dict):
 
     # No personal contact details — fall back to global config so alerts
     # don't silently disappear
-    if not sent:
+    if not sent and allow_global_fallback:
         notify(message)
+        return True
+    return sent
 
 
 def _telegram(message: str, chat_id: str):
@@ -70,6 +73,7 @@ def _email(message: str, smtp_to: str):
         msg.attach(MIMEText(message, "plain"))
 
         # HTML version
+        safe_message = escape(message)
         html = f"""
         <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:20px">
           <div style="background:#141418;border-radius:10px;padding:20px;border:1px solid #1e1e26">
@@ -77,7 +81,7 @@ def _email(message: str, smtp_to: str):
               <div style="background:#5b5fc7;width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px">⏱</div>
               <strong style="color:#f0f0f5;font-size:15px">cronmanager</strong>
             </div>
-            <pre style="background:#0c0c10;padding:14px;border-radius:8px;color:#f0f0f5;font-size:13px;white-space:pre-wrap;word-break:break-all">{message}</pre>
+            <pre style="background:#0c0c10;padding:14px;border-radius:8px;color:#f0f0f5;font-size:13px;white-space:pre-wrap;word-break:break-all">{safe_message}</pre>
             <p style="color:#4a4a5e;font-size:11px;margin-top:12px">
               View your jobs at <a href="{Config.FRONTEND_URL}" style="color:#5b5fc7">cronmanager</a>
             </p>

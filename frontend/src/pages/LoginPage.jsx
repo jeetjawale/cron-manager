@@ -52,22 +52,32 @@ function EyeButton({ show, onToggle }) {
 
 export default function LoginPage() {
   const { login } = useAuth()
+  const resetTokenFromUrl =
+    typeof window === 'undefined'
+      ? ''
+      : new URLSearchParams(window.location.search).get('reset_token')?.trim() || ''
   const [tab, setTab] = useState('login')
-  const [form, setForm] = useState({ username: '', password: '', invite_token: '' })
+  const [form, setForm] = useState({
+    username: '',
+    password: '',
+    invite_token: '',
+    bootstrap_token: '',
+  })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [showCode, setShowCode] = useState(false)
   const [showPass, setShowPass] = useState(false)
+  const [showBootstrapField, setShowBootstrapField] = useState(false)
 
-  const [forgotOpen, setForgotOpen] = useState(false)
-  const [forgotStep, setForgotStep] = useState('email')
+  const [forgotOpen, setForgotOpen] = useState(Boolean(resetTokenFromUrl))
+  const [forgotStep, setForgotStep] = useState(resetTokenFromUrl ? 'token' : 'email')
   const [forgotEmail, setForgotEmail] = useState('')
-  const [forgotToken, setForgotToken] = useState('')
+  const [forgotToken, setForgotToken] = useState(resetTokenFromUrl)
   const [forgotPassword, setForgotPassword] = useState('')
   const [forgotLoading, setForgotLoading] = useState(false)
   const [forgotError, setForgotError] = useState('')
   const [forgotResult, setForgotResult] = useState('')
-  const [forgotDelivery, setForgotDelivery] = useState('token')
+  const [forgotDelivery, setForgotDelivery] = useState(resetTokenFromUrl ? 'external' : 'token')
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -83,7 +93,12 @@ export default function LoginPage() {
       const payload =
         tab === 'login'
           ? { username: form.username, password: form.password }
-          : { username: form.username, password: form.password, invite_token: form.invite_token }
+          : {
+              username: form.username,
+              password: form.password,
+              invite_token: form.invite_token,
+              bootstrap_token: form.bootstrap_token,
+            }
       const r = await fn(payload)
       login(
         r.data.token,
@@ -93,7 +108,16 @@ export default function LoginPage() {
         r.data.onboarded || false,
       )
     } catch (e) {
-      setError(e.response?.data?.error || 'Cannot connect to server. Make sure the backend is running.')
+      const errorMessage =
+        e.response?.data?.error || 'Cannot connect to server. Make sure the backend is running.'
+      if (
+        tab === 'register' &&
+        (errorMessage.includes('bootstrap_token') ||
+          errorMessage.includes('Initial admin bootstrap'))
+      ) {
+        setShowBootstrapField(true)
+      }
+      setError(errorMessage)
     }
     setLoading(false)
   }
@@ -205,6 +229,9 @@ export default function LoginPage() {
                 onClick={() => {
                   setTab(t)
                   setError('')
+                  if (t !== 'register') {
+                    setShowBootstrapField(false)
+                  }
                 }}
                 style={{
                   flex: 1,
@@ -271,6 +298,22 @@ export default function LoginPage() {
                 </div>
                 <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5, lineHeight: 1.5 }}>
                   Leave blank to register as a regular user. Invite tokens assign the role chosen by the inviter.
+                </p>
+              </div>
+            )}
+
+            {tab === 'register' && showBootstrapField && (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                  <label className="lbl" style={{ margin: 0 }}>Bootstrap Token</label>
+                  <span style={{ fontSize: 11, color: 'var(--t3)' }}>first admin only</span>
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <input className="inp" type={showCode ? 'text' : 'password'} value={form.bootstrap_token} onChange={(e) => set('bootstrap_token', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="Only required when the database has no users yet" style={{ paddingRight: 36 }} />
+                  <EyeButton show={showCode} onToggle={() => setShowCode((s) => !s)} />
+                </div>
+                <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5, lineHeight: 1.5 }}>
+                  After a fresh `db-reset`, set `INITIAL_ADMIN_BOOTSTRAP_TOKEN` in `.env` and enter the same value here to create the first admin.
                 </p>
               </div>
             )}

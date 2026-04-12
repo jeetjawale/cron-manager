@@ -39,7 +39,8 @@ def test_job_cancellation_and_duplicate_run_protection(api):
 
     cancelled = api.post_json(f"/api/jobs/{long_job_id}/cancel", {}, token=admin_token)
     assert cancelled.status_code == 200
-    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["status"] == "cancel_requested"
+    assert "signal_sent" in cancelled.json()
 
     terminal = wait_until(
         lambda: (

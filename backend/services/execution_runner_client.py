@@ -51,7 +51,9 @@ def run_shell_via_runner(job, triggered_by, queue_id=None):
         try:
             import json
 
-            return json.loads(task["result_payload"])
+            result = json.loads(task["result_payload"])
+            save_and_notify(job, result)
+            return result
         except Exception:
             pass
 

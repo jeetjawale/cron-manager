@@ -127,3 +127,46 @@ def test_pipeline_update_validates_required_name_and_steps(api):
     )
     assert bad_enabled.status_code == 400
     assert "enabled must be a boolean" in bad_enabled.json()["error"]
+
+
+def test_pipeline_rejects_inaccessible_step_jobs_for_regular_users(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    alice = api.register("alice", "Alice123!")
+    assert alice.status_code == 201
+    alice_token = alice.json()["token"]
+
+    admin_job = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Admin Only Job",
+            "command": "echo admin",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 0,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=admin_token,
+    )
+    assert admin_job.status_code == 201
+    admin_job_id = admin_job.json()["id"]
+
+    created = api.post_json(
+        "/api/pipelines/",
+        {
+            "name": "Bad Pipe",
+            "steps": [{"job_id": admin_job_id, "stop_on_fail": True}],
+            "enabled": 1,
+        },
+        token=alice_token,
+    )
+    assert created.status_code == 403
+    assert "not accessible" in created.json()["error"]

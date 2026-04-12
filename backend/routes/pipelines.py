@@ -10,6 +10,7 @@ from services.pipeline_service import (
     PipelinePermissionError,
     PipelineValidationError,
     ensure_can_modify_pipeline,
+    ensure_pipeline_steps_accessible,
     load_pipeline_payload,
     pipeline_audit_details,
     serialize_pipeline,
@@ -52,11 +53,11 @@ def create_pipeline():
         return jsonify({"error": "Permission denied"}), 403
     try:
         conn = get_connection()
-        payload = load_pipeline_payload(request.json or {}, conn=conn)
-    except PipelineValidationError as exc:
+        payload = load_pipeline_payload(request.json or {}, conn=conn, user=user)
+    except (PipelineValidationError, PipelinePermissionError) as exc:
         if "conn" in locals():
             conn.close()
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc)}), 403 if isinstance(exc, PipelinePermissionError) else 400
 
     cur = conn.execute(
         """
@@ -102,10 +103,10 @@ def update_pipeline(pid):
         return jsonify({"error": str(exc)}), 403
 
     try:
-        payload = load_pipeline_payload(request.json or {}, existing=pipeline, conn=conn)
-    except PipelineValidationError as exc:
+        payload = load_pipeline_payload(request.json or {}, existing=pipeline, conn=conn, user=user)
+    except (PipelineValidationError, PipelinePermissionError) as exc:
         conn.close()
-        return jsonify({"error": str(exc)}), 400
+        return jsonify({"error": str(exc)}), 403 if isinstance(exc, PipelinePermissionError) else 400
 
     before = pipeline_audit_details(pipeline)
     conn.execute(
@@ -144,9 +145,13 @@ def delete_pipeline(pid):
     pipeline = serialize_pipeline(pl)
     try:
         ensure_can_modify_pipeline(user, pipeline)
+        ensure_pipeline_steps_accessible(user, pipeline["steps"], conn)
     except PipelinePermissionError as exc:
         conn.close()
         return jsonify({"error": str(exc)}), 403
+    except PipelineValidationError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 400
 
     conn.execute("DELETE FROM pipeline_runs WHERE pipeline_id=?", (pid,))
     conn.execute("DELETE FROM pipelines WHERE id=?", (pid,))

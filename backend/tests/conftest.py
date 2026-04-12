@@ -74,6 +74,7 @@ def server_env():
             "ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK": "false",
             "JWT_SECRET_KEY": "example-test-jwt-secret",
             "FIELD_ENCRYPT_KEY": "example-test-field-key",
+            "SSH_KEY_ROOT": "/tmp",
             "FRONTEND_URL": "http://localhost:5173",
             "INITIAL_ADMIN_BOOTSTRAP_TOKEN": TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN,
         }

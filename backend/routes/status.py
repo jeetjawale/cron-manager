@@ -1,6 +1,7 @@
 from flask import Blueprint, Response, jsonify
 from models.database import get_connection
 from services.auth_helpers import auth_required, get_request_user
+from services.job_service import sanitize_job_response
 
 status_bp = Blueprint("status", __name__)
 
@@ -73,7 +74,7 @@ def job_status(jid):
         (jid,),
     ).fetchall()
     conn.close()
-    return jsonify({"job": dict(job), "executions": [dict(e) for e in execs]})
+    return jsonify({"job": sanitize_job_response(job), "executions": [dict(e) for e in execs]})
 
 
 @status_bp.route("/badge/<int:jid>", methods=["GET"])

@@ -1,12 +1,31 @@
 import secrets
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 from models.database import get_connection
 from services.audit import record_audit_event
 from services.auth_helpers import auth_required, get_request_user, request_has_permission
 from services.job_queue import enqueue_job
 
 webhooks_bp = Blueprint("webhooks", __name__)
+
+MAX_WEBHOOK_PAYLOAD_BYTES = 32 * 1024
+
+
+def _validate_webhook_payload():
+    if request.method == "GET":
+        return None
+    if request.content_length and request.content_length > MAX_WEBHOOK_PAYLOAD_BYTES:
+        return "Webhook payload is too large"
+    if not request.data:
+        return None
+    if not request.is_json:
+        return "Webhook payload must be valid JSON"
+    payload = request.get_json(silent=True)
+    if payload is None:
+        return "Webhook payload must be valid JSON"
+    if not isinstance(payload, dict):
+        return "Webhook payload must be a JSON object"
+    return None
 
 
 @webhooks_bp.route("/generate/<int:jid>", methods=["POST"])
@@ -44,6 +63,10 @@ def generate_webhook(jid):
 @webhooks_bp.route("/trigger/<secret>", methods=["POST", "GET"])
 def trigger_webhook(secret):
     # Intentionally no auth — the secret itself is the auth mechanism
+    payload_error = _validate_webhook_payload()
+    if payload_error:
+        return jsonify({"error": payload_error}), 400
+
     conn = get_connection()
     job = conn.execute("SELECT * FROM jobs WHERE webhook_secret=?", (secret,)).fetchone()
     conn.close()

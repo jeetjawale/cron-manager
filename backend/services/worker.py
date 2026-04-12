@@ -70,6 +70,25 @@ def _set_pipeline_run_status(run_id, status, ended=False):
         conn.close()
 
 
+def _claim_pipeline_step(run_id):
+    """Atomically confirm the pipeline run is still active before starting a step."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            UPDATE pipeline_runs
+            SET status = 'running'
+            WHERE id = ? AND status = 'running'
+            RETURNING id
+            """,
+            (run_id,),
+        ).fetchone()
+        conn.commit()
+        return bool(row)
+    finally:
+        conn.close()
+
+
 def _process_pipeline_item(item):
     queue_id = item["id"]
     try:
@@ -89,16 +108,18 @@ def _process_pipeline_item(item):
         status = "success"
 
         for step in steps:
-            if is_cancel_requested(queue_id):
+            if is_cancel_requested(queue_id) or not _claim_pipeline_step(pipeline_run["id"]):
                 status = "cancelled"
                 break
 
             job_id = step.get("job_id")
-            conn = get_connection()
+            # BUG-007 fix: Use context manager for guaranteed connection cleanup
             try:
-                job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-            finally:
-                conn.close()
+                with get_connection() as conn:
+                    job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            except Exception as e:
+                log.error("Failed to load job %s for pipeline: %s", job_id, e)
+                job = None
 
             if not job:
                 step_results.append(

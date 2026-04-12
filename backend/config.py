@@ -59,6 +59,7 @@ class Config:
     SMTP_PASS = os.getenv("SMTP_PASS", "")
     SMTP_TO = os.getenv("SMTP_TO", "")
     FIELD_ENCRYPT_KEY = os.getenv("FIELD_ENCRYPT_KEY", "")
+    SSH_KEY_ROOT = os.getenv("SSH_KEY_ROOT", "").strip()
     NORMALIZE_LEGACY_SECRETS_ON_STARTUP = _env_bool("NORMALIZE_LEGACY_SECRETS_ON_STARTUP", True)
     SHELL_RUNNER = os.getenv("SHELL_RUNNER", "docker").lower()
     ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK = _env_bool("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK", False)

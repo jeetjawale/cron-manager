@@ -1,4 +1,10 @@
-.PHONY: backend-install frontend-install db-migrate db-reset backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local test-prod-smoke test-prod-integration lint-py fmt-py-check clean-generated
+.PHONY: backend-install frontend-install db-migrate db-reset test-db-migrate backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local test-prod-smoke test-prod-integration lint-py fmt-py-check clean-generated
+
+# Load .env file if it exists
+ifneq (,$(wildcard .env))
+include .env
+export $(shell sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env)
+endif
 
 BASE_URL ?= http://localhost:5000
 BACKEND_DIR := backend
@@ -11,7 +17,7 @@ VENV_PYTEST := $(VENV_DIR)/bin/pytest
 BACKEND_PYTHON ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/python" ]; then printf 'venv/bin/python'; else printf '$(PYTHON)'; fi)
 BACKEND_PYTEST ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/pytest" ]; then printf 'venv/bin/pytest'; else printf 'pytest'; fi)
 BACKEND_RUFF ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/ruff" ]; then printf 'venv/bin/ruff'; else printf 'ruff'; fi)
-TEST_DB_URL ?= postgresql://cronmanager:example-password@localhost:5432/cronmanager_test
+TEST_DB_URL ?= $(if $(TEST_DATABASE_URL),$(TEST_DATABASE_URL),postgresql://cronmanager:example-password@localhost:5432/cronmanager_test)
 
 backend-install:
 	cd $(BACKEND_DIR) && $(PYTHON) -m venv venv
@@ -27,6 +33,10 @@ db-reset:
 	@test -n "$$DATABASE_URL" || (echo "DATABASE_URL is required" && exit 1)
 	psql "$$DATABASE_URL" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
 	cd $(BACKEND_DIR) && $(BACKEND_PYTHON) scripts/run_migrations.py
+
+test-db-migrate: test-db-ensure
+	@echo "Applying migrations to dedicated test database $(TEST_DB_URL)"
+	cd $(BACKEND_DIR) && DATABASE_URL="$(TEST_DB_URL)" $(BACKEND_PYTHON) scripts/run_migrations.py
 
 backend-dev:
 	cd $(BACKEND_DIR) && DEBUG=true RUN_SCHEDULER=false WORKER_MODE=inline SHELL_RUNNER=local FIELD_ENCRYPT_KEY=example-dev-field-key-do-not-use $(BACKEND_PYTHON) app.py

@@ -70,9 +70,153 @@ def test_shell_jobs_use_runner_process(monkeypatch):
 
     monkeypatch.setattr(executor, "run_shell_via_runner", fake_runner)
     monkeypatch.setattr(executor, "emit_log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(executor, "_mark_running", lambda job_id: True)
+    monkeypatch.setattr(executor, "_mark_done", lambda job_id: None)
 
     job = {"id": 42, "job_type": "shell", "retry_count": 0, "retry_delay": 1}
     result = executor.run_job(job, triggered_by="manual", queue_id=77)
 
     assert result["exit_code"] == 0
     assert calls == [(42, "manual", 77)]
+
+
+def test_local_shell_blocks_complex_shell_syntax(monkeypatch):
+    import services.execution_runners as execution_runners
+
+    saved = []
+    logs = []
+
+    monkeypatch.setattr(execution_runners.Config, "SHELL_RUNNER", "local")
+    monkeypatch.setattr(execution_runners, "save_and_notify", lambda job, result: saved.append(result))
+    monkeypatch.setattr(execution_runners, "emit_log", lambda job_id, data: logs.append((job_id, data)))
+    monkeypatch.setattr(
+        execution_runners,
+        "run_monitored_subprocess",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("subprocess should not run")),
+    )
+
+    result = execution_runners.run_shell(
+        {"id": 11, "command": "echo safe && whoami", "timeout_seconds": 5},
+        triggered_by="manual",
+    )
+
+    assert result["exit_code"] == -2
+    assert "Docker sandbox runner" in result["stderr"]
+    assert saved and saved[0]["exit_code"] == -2
+    assert any("Command blocked" in entry["data"] for _, entry in logs if entry["type"] == "stderr")
+
+
+def test_local_shell_expands_environment_references_without_shell(monkeypatch):
+    import services.execution_runners as execution_runners
+
+    calls = []
+    monkeypatch.setenv("TEST_VAR", "injected")
+    monkeypatch.setenv("SECOND_VAR", "done")
+
+    monkeypatch.setattr(
+        execution_runners,
+        "run_monitored_subprocess",
+        lambda job_id, popen_args, **kwargs: (
+            calls.append((job_id, popen_args, kwargs)) or {
+                "stdout": "ok\n",
+                "stderr": "",
+                "exit_code": 0,
+                "cpu_used": 0,
+                "mem_used": 0,
+                "timed_out": False,
+                "cancelled": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(execution_runners, "emit_log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(execution_runners, "save_and_notify", lambda *args, **kwargs: None)
+
+    execution_runners._run_shell_locally(
+        {
+            "id": 12,
+            "command": "echo val_is_$TEST_VAR ${SECOND_VAR}",
+            "env_vars": "{}",
+            "timeout_seconds": 5,
+        },
+        triggered_by="manual",
+        persist_result=False,
+    )
+
+    assert calls
+    assert calls[0][1] == ["echo", "val_is_injected", "done"]
+
+
+def test_local_shell_keeps_single_quoted_and_escaped_dollar_literals(monkeypatch):
+    import services.execution_runners as execution_runners
+
+    calls = []
+    monkeypatch.setenv("TEST_VAR", "injected")
+
+    monkeypatch.setattr(
+        execution_runners,
+        "run_monitored_subprocess",
+        lambda job_id, popen_args, **kwargs: (
+            calls.append((job_id, popen_args, kwargs)) or {
+                "stdout": "ok\n",
+                "stderr": "",
+                "exit_code": 0,
+                "cpu_used": 0,
+                "mem_used": 0,
+                "timed_out": False,
+                "cancelled": False,
+            }
+        ),
+    )
+    monkeypatch.setattr(execution_runners, "emit_log", lambda *args, **kwargs: None)
+    monkeypatch.setattr(execution_runners, "save_and_notify", lambda *args, **kwargs: None)
+
+    execution_runners._run_shell_locally(
+        {
+            "id": 13,
+            "command": "echo '$TEST_VAR' \\$TEST_VAR \"$TEST_VAR\"",
+            "env_vars": "{}",
+            "timeout_seconds": 5,
+        },
+        triggered_by="manual",
+        persist_result=False,
+    )
+
+    assert calls
+    assert calls[0][1] == ["echo", "$TEST_VAR", "$TEST_VAR", "injected"]
+
+
+def test_run_ssh_reports_specific_configuration_errors(monkeypatch):
+    import services.execution_runners as execution_runners
+
+    def _capture_result(job):
+        saved = []
+        monkeypatch.setattr(execution_runners, "emit_log", lambda *args, **kwargs: None)
+        monkeypatch.setattr(execution_runners, "save_and_notify", lambda _job, result: saved.append(result))
+        result = execution_runners.run_ssh(job, triggered_by="manual")
+        assert saved and saved[0]["stderr"] == result["stderr"]
+        return result
+
+    monkeypatch.setattr(
+        execution_runners,
+        "_load_ssh_target",
+        lambda job: ({"hostname": "", "username": "root", "port": 22}, "", ""),
+    )
+    missing_host = _capture_result({"id": 21})
+    assert missing_host["stderr"] == "SSH host is required for remote SSH execution."
+
+    monkeypatch.setattr(
+        execution_runners,
+        "_load_ssh_target",
+        lambda job: ({"hostname": "srv", "username": "root", "port": 22}, "", "secret"),
+    )
+    password_only = _capture_result({"id": 22})
+    assert "Password-based SSH is no longer supported" in password_only["stderr"]
+
+
+def test_deregister_proc_clears_log_context():
+    import services.execution_runtime as execution_runtime
+
+    execution_runtime.set_log_context(44, 99)
+    execution_runtime.deregister_proc(44)
+
+    assert 44 not in execution_runtime._LOG_CONTEXT

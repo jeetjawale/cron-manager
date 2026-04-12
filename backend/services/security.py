@@ -134,10 +134,11 @@ def consume_invite(raw_token):
         conn.close()
 
 
-def mark_invite_redeemed(invite_id, redeemed_by_user_id):
-    conn = get_connection()
+def mark_invite_redeemed(invite_id, redeemed_by_user_id, conn=None):
+    owns_connection = conn is None
+    conn = conn or get_connection()
     try:
-        conn.execute(
+        cur = conn.execute(
             """
             UPDATE invites
             SET redeemed_at=CURRENT_TIMESTAMP, redeemed_by_user_id=?
@@ -145,9 +146,12 @@ def mark_invite_redeemed(invite_id, redeemed_by_user_id):
             """,
             (redeemed_by_user_id, invite_id),
         )
-        conn.commit()
+        if owns_connection:
+            conn.commit()
+        return cur.rowcount > 0
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
 def create_api_key(user_id, name, permissions=None, expires_days=None):
@@ -181,6 +185,9 @@ def create_api_key(user_id, name, permissions=None, expires_days=None):
 
 
 def list_api_keys(user_id):
+    import logging
+    log = logging.getLogger(__name__)
+
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -197,7 +204,12 @@ def list_api_keys(user_id):
             item = dict(row)
             try:
                 item["permissions"] = json.loads(item.get("permissions") or "[]")
-            except Exception:
+            except json.JSONDecodeError as e:
+                # BUG-006 fix: Log corrupted permissions data for investigation
+                log.error(
+                    "Failed to parse permissions for API key %s (user %s): %s",
+                    item.get("id"), user_id, e
+                )
                 item["permissions"] = []
             items.append(item)
         return items
@@ -273,26 +285,72 @@ def verify_api_key(raw_key):
         conn.close()
 
 
-def issue_password_reset_token(user_id):
-    raw_token = f"cmr_{secrets.token_urlsafe(24)}"
-    expires_at = _utc_now() + timedelta(hours=2)
+def issue_password_reset_token(user_id, ip_address=None):
+    """Issue a password reset token with security measures.
+
+    Args:
+        user_id: The user ID to issue token for
+        ip_address: Optional IP address of requester for audit logging
+
+    Returns:
+        tuple: (raw_token, token_id) or (None, None) if rate limited
+    """
+    import logging
+    log = logging.getLogger(__name__)
+
     conn = get_connection()
     try:
+        # BUG-003: Rate limiting - check for recent token requests
+        recent_tokens = conn.execute(
+            """
+            SELECT COUNT(*) FROM password_reset_tokens
+            WHERE user_id = ?
+            AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'
+            AND used_at IS NULL
+            """,
+            (user_id,)
+        ).fetchone()[0]
+
+        if recent_tokens >= 3:
+            log.warning("Password reset rate limit hit for user_id %s from IP %s", user_id, ip_address)
+            return None, None
+
+        # BUG-003: Shorter token lifetime (15 minutes instead of 2 hours)
+        raw_token = f"cmr_{secrets.token_urlsafe(24)}"
+        expires_at = _utc_now() + timedelta(minutes=15)
+
         conn.execute(
             "UPDATE password_reset_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL",
             (user_id,),
         )
         token_id = conn.execute(
             """
-            INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-            VALUES (?, ?, ?)
+            INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
+            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
             """,
             (user_id, _hash_secret(raw_token), expires_at.isoformat()),
         ).lastrowid
         conn.commit()
+
+        log.info("Password reset token issued for user_id %s, expires at %s", user_id, expires_at)
         return raw_token, token_id
     finally:
         conn.close()
+
+
+def log_password_reset_attempt(token_hash, success=False, ip_address=None, user_agent=None):
+    """Log password reset attempts for security monitoring.
+
+    BUG-003: Add comprehensive audit logging for password reset attempts.
+    """
+    import logging
+    log = logging.getLogger(__name__)
+
+    status = "SUCCESS" if success else "FAILED"
+    log.warning(
+        "Password reset attempt %s from IP %s, User-Agent %s",
+        status, ip_address, user_agent
+    )
 
 
 def consume_password_reset_token(raw_token):

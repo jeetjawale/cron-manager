@@ -25,6 +25,7 @@ def _process_runner_task(task):
             payload,
             triggered_by=payload["triggered_by"],
             queue_id=payload.get("queue_id"),
+            persist_result=False,
         )
         mark_runner_task_finished(task_id, result)
     except Exception as exc:

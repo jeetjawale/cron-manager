@@ -7,8 +7,6 @@ from models.database import get_connection
 
 _ACTIVE_PROCS: dict = {}
 _ACTIVE_LOCK = _thr.Lock()
-_RUNNING_JOBS: set = set()
-_RUNNING_LOCK = _thr.Lock()
 _LOG_CONTEXT: dict = {}
 _LOG_CONTEXT_LOCK = _thr.Lock()
 _socketio = None
@@ -58,24 +56,77 @@ def register_proc(job_id: int, proc, container_name=None) -> None:
 def deregister_proc(job_id: int) -> None:
     with _ACTIVE_LOCK:
         _ACTIVE_PROCS.pop(job_id, None)
+    clear_log_context(job_id)
 
 
 def is_job_running(job_id: int) -> bool:
-    with _RUNNING_LOCK:
-        return job_id in _RUNNING_JOBS
+    """Check if job is running via database lock (works across processes)."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT is_running FROM jobs WHERE id=?",
+            (job_id,)
+        ).fetchone()
+        return bool(row and row["is_running"])
+    finally:
+        conn.close()
 
 
-def mark_running(job_id: int) -> bool:
-    with _RUNNING_LOCK:
-        if job_id in _RUNNING_JOBS:
-            return False
-        _RUNNING_JOBS.add(job_id)
-        return True
+def mark_running(job_id: int, instance_id: str = None) -> bool:
+    """Try to mark job as running using database-level coordination.
+
+    This uses an atomic UPDATE to ensure only one process can claim the job.
+    Works correctly in multi-process deployments (external worker mode).
+
+    Args:
+        job_id: The job ID to mark as running
+        instance_id: Optional identifier for the running instance (hostname, pid, etc.)
+
+    Returns:
+        True if job was successfully marked as running, False if already running
+    """
+    import os
+    import socket
+
+    instance_id = instance_id or f"{socket.gethostname()}-{os.getpid()}"
+
+    conn = get_connection()
+    try:
+        # Atomic update: only mark if not already running
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET is_running = 1,
+                running_since = CURRENT_TIMESTAMP,
+                running_instance_id = ?
+            WHERE id = ? AND is_running = 0
+            """,
+            (instance_id, job_id)
+        )
+        conn.commit()
+        # rowcount > 0 means we successfully claimed it
+        return result.rowcount > 0
+    finally:
+        conn.close()
 
 
 def mark_done(job_id: int) -> None:
-    with _RUNNING_LOCK:
-        _RUNNING_JOBS.discard(job_id)
+    """Mark job as no longer running in the database."""
+    conn = get_connection()
+    try:
+        conn.execute(
+            """
+            UPDATE jobs
+            SET is_running = 0,
+                running_since = NULL,
+                running_instance_id = NULL
+            WHERE id = ?
+            """,
+            (job_id,)
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def cancel_job(job_id: int) -> tuple:

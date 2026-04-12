@@ -78,8 +78,17 @@ def run_job(job, triggered_by="scheduler", queue_id=None):
     try:
         set_log_context(job_id, queue_id)
         job_type = job_data.get("job_type", "shell")
+        # BUG-012 fix: Validate retry configuration with bounds checking
         retry_count = int(job_data.get("retry_count") or 0)
         retry_delay = int(job_data.get("retry_delay") or 60)
+
+        # Enforce reasonable limits
+        if retry_count < 0 or retry_count > 10:
+            log.warning("Invalid retry_count %s for job %s, using 0", retry_count, job_id)
+            retry_count = 0
+        if retry_delay < 1 or retry_delay > 3600:
+            log.warning("Invalid retry_delay %s for job %s, using 60", retry_delay, job_id)
+            retry_delay = 60
 
         runners = {
             "http": _run_http,

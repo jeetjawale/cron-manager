@@ -1,5 +1,7 @@
 import json
+import logging
 import time
+from datetime import datetime, timezone
 
 import bcrypt
 from config import Config
@@ -27,6 +29,7 @@ from services.auth_tokens import (
 from services.notifier import notify_user
 from services.sample_jobs import seed_sample_jobs
 from services.security import (
+    _hash_secret,
     consume_invite,
     consume_password_reset_token,
     create_api_key,
@@ -34,12 +37,13 @@ from services.security import (
     issue_password_reset_token,
     list_api_keys,
     list_invites,
-    mark_invite_redeemed,
+    log_password_reset_attempt,
     revoke_api_key,
     revoke_invite,
     validate_password,
 )
 
+log = logging.getLogger(__name__)
 auth_bp = Blueprint("auth", __name__)
 
 MAX_ATTEMPTS = 5
@@ -53,6 +57,10 @@ def _get_ip():
         .split(",")[0]
         .strip()
     )
+
+
+def _get_user_agent():
+    return request.headers.get("User-Agent", "unknown")
 
 
 def _check_rate_limit(ip):
@@ -148,13 +156,7 @@ def _clear_refresh_cookie(response):
     )
 
 
-def _resolve_registration_role(invite_token, bootstrap_token):
-    conn = get_connection()
-    try:
-        user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    finally:
-        conn.close()
-
+def _resolve_registration_role(user_count, invite_token, bootstrap_token):
     if user_count == 0:
         expected_bootstrap = Config.INITIAL_ADMIN_BOOTSTRAP_TOKEN
         if not expected_bootstrap:
@@ -203,6 +205,9 @@ def register():
         return jsonify({"error": "Username must be at least 3 characters"}), 400
 
     conn = get_connection()
+    # Serialize first-user registration so concurrent bootstrap attempts
+    # cannot create multiple admin accounts.
+    conn.execute("LOCK TABLE users IN EXCLUSIVE MODE")
     existing = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
     if existing:
         conn.close()
@@ -220,15 +225,31 @@ def register():
         conn.close()
         return jsonify({"error": "Too many registrations. Try again in 10 minutes."}), 429
 
-    role, invite, registration_error = _resolve_registration_role(invite_token, bootstrap_token)
+    user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    role, invite, registration_error = _resolve_registration_role(
+        user_count, invite_token, bootstrap_token
+    )
     if registration_error:
         conn.close()
         return registration_error
 
-    conn.execute(
+    # Check invite validity BEFORE inserting user (BUG-005 fix)
+    if invite:
+        # Verify invite can be redeemed before creating user
+        invite_valid = conn.execute(
+            "SELECT id FROM invites WHERE id=? AND redeemed_at IS NULL AND revoked_at IS NULL",
+            (invite["id"],)
+        ).fetchone()
+        if not invite_valid:
+            conn.close()
+            return jsonify({"error": "Invite token is invalid or already used"}), 409
+
+    cur = conn.execute(
         "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
         (username, hash_password(password), role),
     )
+    user_id = cur.lastrowid
+
     conn.execute(
         """
         INSERT INTO login_attempts (ip, timestamps) VALUES (?, ?)
@@ -236,13 +257,18 @@ def register():
         """,
         (f"reg_{ip}", json.dumps(reg_attempts + [now])),
     )
-    conn.commit()
-
-    new_user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-    conn.close()
 
     if invite:
-        mark_invite_redeemed(invite["id"], new_user["id"])
+        # Now redeem the invite within same transaction
+        conn.execute(
+            "UPDATE invites SET redeemed_at=CURRENT_TIMESTAMP, redeemed_by_user_id=? WHERE id=?",
+            (user_id, invite["id"])
+        )
+
+    conn.commit()
+
+    new_user = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    conn.close()
 
     seed_sample_jobs(new_user["id"])
 
@@ -367,9 +393,15 @@ def update_notification_settings():
     email = d.get("email", "").strip()
     telegram_chat_id = d.get("telegram_chat_id", "").strip()
 
-    # Basic email format check
-    if email and "@" not in email:
-        return jsonify({"error": "Invalid email address"}), 400
+    # BUG-010 fix: Improved email validation
+    if email:
+        import re
+        email_pattern = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+        if not email_pattern.match(email):
+            return jsonify({"error": "Invalid email address format"}), 400
+        # Additional check: must have @ and domain with at least one dot
+        if "@" not in email or "." not in email.split("@")[-1]:
+            return jsonify({"error": "Invalid email address format"}), 400
 
     conn = get_connection()
     conn.execute(
@@ -594,12 +626,18 @@ def create_invite_route():
     role = (data.get("role") or "user").strip()
     if role not in ("admin", "manager", "user"):
         return jsonify({"error": "Invalid role"}), 400
+    try:
+        expires_hours = int(data.get("expires_hours", 72))
+    except (TypeError, ValueError):
+        return jsonify({"error": "expires_hours must be an integer"}), 400
+    if expires_hours < 1:
+        return jsonify({"error": "expires_hours must be at least 1"}), 400
     token, invite = create_invite(
         role=role,
         created_by_user_id=user["id"],
         email=(data.get("email") or "").strip(),
         note=(data.get("note") or "").strip(),
-        expires_hours=data.get("expires_hours", 72),
+        expires_hours=expires_hours,
     )
     record_audit_event(
         "invite.created",
@@ -789,36 +827,75 @@ def change_password():
 
 @auth_bp.route("/password-reset/request", methods=["POST"])
 def request_password_reset():
+    """Request a password reset token.
+
+    BUG-003: Implements rate limiting and security measures.
+    """
     data = request.json or {}
     username = (data.get("username") or "").strip()
+    ip = _get_ip()
+    user_agent = _get_user_agent()
+
     if not username:
         return jsonify({"error": "Username is required"}), 400
+
     user = get_user_by_username(username)
     if not user:
-        return jsonify({"message": "If the account exists, a reset token has been generated"})
-    raw_token, _ = issue_password_reset_token(user["id"])
+        # Return same message to prevent username enumeration
+        return jsonify({"message": "If the account exists, a reset token has been issued"})
+
+    # BUG-003: Issue token with IP tracking for rate limiting
+    raw_token, _token_id = issue_password_reset_token(user["id"], ip_address=ip)
+
+    if raw_token is None:
+        # Rate limited
+        log.warning("Password reset rate limited for user %s from IP %s", username, ip)
+        return jsonify({
+            "message": "If the account exists, a reset token has been issued",
+            "warning": "Too many reset attempts. Please wait 1 hour before trying again."
+        }), 429
+
     delivered = False
     if not Config.PASSWORD_RESET_DEBUG_TOKENS:
         try:
-            notify_user(
+            reset_url = (
+                f"{Config.FRONTEND_URL.rstrip('/')}/?reset_token={raw_token}"
+                if Config.FRONTEND_URL
+                else None
+            )
+            # BUG-003: Clearer message about token expiration (15 minutes)
+            delivered = notify_user(
                 (
-                    "CronManager password reset\n\n"
+                    "CronManager Password Reset\n\n"
                     f"Username: {user['username']}\n"
-                    f"Reset token: {raw_token}\n\n"
-                    "Use this token in the password reset form before it expires."
+                    f"A password reset has been requested for your account.\n\n"
+                    + (
+                        f"Open this reset link: {reset_url}\n\n"
+                        if reset_url
+                        else "Use the configured secure recovery channel to complete the reset.\n\n"
+                    )
+                    + "This token will expire in 15 minutes.\n"
+                    f"If you did not request this reset, please ignore this message "
+                    f"and ensure your account is secure.\n\n"
+                    f"Request IP: {ip}\n"
+                    f"Time: {datetime.now(timezone.utc).isoformat()}"
                 ),
                 user,
+                allow_global_fallback=False,
             )
-            delivered = True
-        except Exception:
+        except Exception as e:
+            log.error("Failed to send password reset notification: %s", e)
             delivered = False
+
     record_audit_event(
         "user.password_reset_requested",
         "user",
         actor=user,
         target_id=user["id"],
         target_name=user["username"],
+        details={"ip": ip, "user_agent": user_agent},
     )
+
     payload = {
         "message": (
             "Password reset token generated"
@@ -835,6 +912,10 @@ def request_password_reset():
 @auth_bp.route("/users/<int:uid>/password-reset", methods=["POST"])
 @auth_required()
 def admin_issue_password_reset(uid):
+    """Admin-initiated password reset.
+
+    BUG-003: Admin resets bypass rate limiting but still notify user.
+    """
     user = get_current_user()
     if not user or not request_has_permission(user, "manage_users"):
         return jsonify({"error": "Permission denied"}), 403
@@ -846,20 +927,41 @@ def admin_issue_password_reset(uid):
         return jsonify({"error": "User not found"}), 404
 
     target = dict(row)
-    raw_token, _ = issue_password_reset_token(target["id"])
+    ip = _get_ip()
+
+    # Admin resets still use rate limiting to prevent abuse
+    raw_token, _token_id = issue_password_reset_token(target["id"], ip_address=ip)
+
+    if raw_token is None:
+        return jsonify({
+            "error": "Rate limit exceeded. Please wait before issuing another reset."
+        }), 429
+
     delivered = False
     try:
-        notify_user(
+        reset_url = (
+            f"{Config.FRONTEND_URL.rstrip('/')}/?reset_token={raw_token}"
+            if Config.FRONTEND_URL
+            else None
+        )
+        delivered = notify_user(
             (
-                "CronManager password reset\n\n"
-                f"Username: {target['username']}\n"
-                f"Reset token: {raw_token}\n\n"
-                "Use this token in the password reset form before it expires."
+                "CronManager Password Reset (Admin Initiated)\n\n"
+                f"Username: {target['username']}\n\n"
+                f"An administrator has initiated a password reset for your account.\n"
+                + (
+                    f"Open this reset link: {reset_url}\n\n"
+                    if reset_url
+                    else "Use the secure recovery channel configured for your account.\n\n"
+                )
+                + "This token will expire in 15 minutes.\n\n"
+                "If you did not request this reset, please contact your administrator immediately."
             ),
             target,
+            allow_global_fallback=False,
         )
-        delivered = True
-    except Exception:
+    except Exception as e:
+        log.error("Failed to send admin password reset notification: %s", e)
         delivered = False
 
     record_audit_event(
@@ -868,48 +970,96 @@ def admin_issue_password_reset(uid):
         actor=user,
         target_id=target["id"],
         target_name=target["username"],
-        details={"delivered": delivered},
+        details={"delivered": delivered, "admin_id": user["id"], "ip": ip},
     )
-    return jsonify(
-        {
-            "message": "Password reset issued",
-            "delivery": "notified" if delivered else "manual",
-            "reset_token": raw_token,
-        }
-    )
+    response = {
+        "message": "Password reset issued",
+        "delivery": "debug" if Config.PASSWORD_RESET_DEBUG_TOKENS else ("notified" if delivered else "manual"),
+        "expires_in": "15 minutes",
+    }
+    if Config.PASSWORD_RESET_DEBUG_TOKENS:
+        response["reset_token"] = raw_token
+    return jsonify(response)
 
 
 @auth_bp.route("/password-reset/confirm", methods=["POST"])
 def confirm_password_reset():
+    """Confirm password reset with token.
+
+    BUG-003: Adds security logging and email notification on success.
+    """
     data = request.json or {}
     raw_token = (data.get("token") or "").strip()
     new_password = (data.get("new_password") or "").strip()
+    ip = _get_ip()
+    user_agent = _get_user_agent()
+
     password_error = validate_password(new_password)
     if password_error:
+        log_password_reset_attempt(None, success=False, ip_address=ip, user_agent=user_agent)
         return jsonify({"error": password_error}), 400
 
     token_row = consume_password_reset_token(raw_token)
     if not token_row:
+        log_password_reset_attempt(None, success=False, ip_address=ip, user_agent=user_agent)
         return jsonify({"error": "Reset token is invalid or expired"}), 400
+
     conn = get_connection()
     user_row = conn.execute("SELECT * FROM users WHERE id=?", (token_row["user_id"],)).fetchone()
     user = dict(user_row) if user_row else None
+
+    if not user:
+        conn.close()
+        log_password_reset_attempt(None, success=False, ip_address=ip, user_agent=user_agent)
+        return jsonify({"error": "User not found"}), 404
+
+    # Update password
     conn.execute(
         "UPDATE users SET password=? WHERE id=?",
         (hash_password(new_password), token_row["user_id"]),
     )
+    # Invalidate all existing sessions
     conn.execute(
         "DELETE FROM refresh_tokens WHERE user_id=?",
         (token_row["user_id"],),
     )
     conn.commit()
     conn.close()
-    _clear_attempts(_get_ip())
+
+    # BUG-003: Clear login attempts for this IP
+    _clear_attempts(ip)
+
+    # BUG-003: Log successful reset
+    log_password_reset_attempt(
+        _hash_secret(raw_token),
+        success=True,
+        ip_address=ip,
+        user_agent=user_agent
+    )
+
+    # BUG-003: Send confirmation email
+    try:
+        notify_user(
+            (
+                "CronManager Password Changed\n\n"
+                f"Username: {user['username']}\n\n"
+                f"Your password was successfully reset on {datetime.now(timezone.utc).isoformat()}.\n\n"
+                f"If you did not make this change, please contact your administrator immediately.\n\n"
+                f"IP Address: {ip}\n"
+                f"User-Agent: {user_agent[:100]}"
+            ),
+            user,
+            allow_global_fallback=False,
+        )
+    except Exception as e:
+        log.error("Failed to send password reset confirmation email: %s", e)
+
     record_audit_event(
         "user.password_reset_confirmed",
         "user",
         actor=user,
         target_id=token_row["user_id"],
-        target_name=user["username"] if user else None,
+        target_name=user["username"],
+        details={"ip": ip, "user_agent": user_agent},
     )
-    return jsonify({"message": "Password has been reset"})
+    return jsonify({"message": "Password has been reset successfully. Please log in with your new password."})

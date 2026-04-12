@@ -26,7 +26,14 @@ def ensure_can_modify_pipeline(user, pipeline):
         raise PipelinePermissionError("Permission denied")
 
 
-def load_pipeline_steps(data, conn):
+def _ensure_can_use_pipeline_job(user, row, field_name):
+    if not row:
+        raise PipelineValidationError(f"{field_name} does not exist")
+    if user and user["role"] not in ("admin", "manager") and row["user_id"] != user["id"]:
+        raise PipelinePermissionError(f"{field_name} is not accessible")
+
+
+def load_pipeline_steps(data, conn, user=None):
     steps = data.get("steps", [])
     if not isinstance(steps, list):
         raise PipelineValidationError("steps must be a list")
@@ -43,9 +50,8 @@ def load_pipeline_steps(data, conn):
         if job_id in seen_job_ids:
             raise PipelineValidationError(f"steps[{index}].job_id duplicates an earlier step")
 
-        row = conn.execute("SELECT id FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not row:
-            raise PipelineValidationError(f"steps[{index}].job_id does not exist")
+        row = conn.execute("SELECT id, user_id FROM jobs WHERE id=?", (job_id,)).fetchone()
+        _ensure_can_use_pipeline_job(user, row, f"steps[{index}].job_id")
 
         normalized.append(
             {
@@ -61,7 +67,23 @@ def load_pipeline_steps(data, conn):
     return normalized
 
 
-def load_pipeline_payload(data, existing=None, conn=None):
+def ensure_pipeline_steps_accessible(user, steps, conn):
+    if isinstance(steps, str):
+        steps = json.loads(steps or "[]")
+    if not isinstance(steps, list):
+        raise PipelineValidationError("steps must be a list")
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise PipelineValidationError(f"steps[{index}] must be an object")
+        job_id = step.get("job_id")
+        if not isinstance(job_id, int):
+            raise PipelineValidationError(f"steps[{index}].job_id must be an integer")
+        row = conn.execute("SELECT id, user_id FROM jobs WHERE id=?", (job_id,)).fetchone()
+        _ensure_can_use_pipeline_job(user, row, f"steps[{index}].job_id")
+
+
+def load_pipeline_payload(data, existing=None, conn=None, user=None):
     if data is None:
         data = {}
     if conn is None:
@@ -71,7 +93,7 @@ def load_pipeline_payload(data, existing=None, conn=None):
     if not name:
         raise PipelineValidationError("name is required")
 
-    steps = load_pipeline_steps(data, conn)
+    steps = load_pipeline_steps(data, conn, user=user)
 
     return {
         "name": name,

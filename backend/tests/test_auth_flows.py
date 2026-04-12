@@ -22,6 +22,11 @@ def test_invites_and_api_keys(api):
     assert bob.status_code == 201
     assert bob.json()["role"] == "manager"
 
+    reused = api.register("bobby", "Bobby123!", invite_token=invite_body["token"])
+    assert reused.status_code in {400, 409, 429}
+    if reused.status_code != 429:
+        assert "Invite token" in reused.json()["error"] or "already used" in reused.json()["error"]
+
     api_key_response = api.post_json(
         "/api/auth/api-keys",
         {"name": "suite-key", "permissions": ["view_own_jobs", "edit_jobs"]},
@@ -38,3 +43,17 @@ def test_invites_and_api_keys(api):
     assert invites is not None
     assert invites.status_code == 200
     assert all(row["email"] != "bob@example.com" for row in invites.json())
+
+
+def test_invite_creation_validates_expires_hours(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    invalid = api.post_json(
+        "/api/auth/invites",
+        {"role": "user", "expires_hours": "abc"},
+        token=admin_token,
+    )
+    assert invalid.status_code == 400
+    assert "expires_hours must be an integer" in invalid.json()["error"]
