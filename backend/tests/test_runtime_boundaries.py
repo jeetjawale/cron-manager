@@ -199,7 +199,7 @@ def test_run_ssh_reports_specific_configuration_errors(monkeypatch):
     monkeypatch.setattr(
         execution_runners,
         "_load_ssh_target",
-        lambda job: ({"hostname": "", "username": "root", "port": 22}, "", ""),
+        lambda job: ({"hostname": "", "username": "root", "port": 22}, "", "", None),
     )
     missing_host = _capture_result({"id": 21})
     assert missing_host["stderr"] == "SSH host is required for remote SSH execution."
@@ -207,7 +207,7 @@ def test_run_ssh_reports_specific_configuration_errors(monkeypatch):
     monkeypatch.setattr(
         execution_runners,
         "_load_ssh_target",
-        lambda job: ({"hostname": "srv", "username": "root", "port": 22}, "", "secret"),
+        lambda job: ({"hostname": "srv", "username": "root", "port": 22}, "", "secret", None),
     )
     password_only = _capture_result({"id": 22})
     assert "Password-based SSH is no longer supported" in password_only["stderr"]
