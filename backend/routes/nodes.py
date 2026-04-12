@@ -1,7 +1,7 @@
 from flask import Blueprint, jsonify, request
 from models.database import get_connection
 from services.audit import record_audit_event
-from services.auth_helpers import auth_required, get_request_user
+from services.auth_helpers import auth_required, get_request_user, request_has_permission
 from services.node_service import (
     NodePermissionError,
     NodeValidationError,
@@ -10,6 +10,7 @@ from services.node_service import (
     node_audit_details,
     serialize_node,
 )
+from services.ssh_credentials import materialize_private_key, load_accessible_credential
 
 nodes_bp = Blueprint("nodes", __name__)
 
@@ -21,38 +22,43 @@ def _row(row):
 def _test_node_with_system_ssh(node):
     import subprocess
 
-    ssh_command = [
-        "ssh",
-        "-i",
-        node["ssh_key_path"],
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        "UserKnownHostsFile=/dev/null",
-        "-o",
-        "ConnectTimeout=10",
-        "-p",
-        str(node["port"]),
-        f'{node["username"]}@{node["host"]}',
-        "true",
-    ]
+    credential = None
+    if node.get("ssh_credential_id"):
+        credential = load_accessible_credential(node["ssh_credential_id"], include_secret=True)
+    with materialize_private_key(credential) as credential_path:
+        key_path = credential_path or node.get("ssh_key_path", "")
+        ssh_command = [
+            "ssh",
+            "-i",
+            key_path,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=10",
+            "-p",
+            str(node["port"]),
+            f'{node["username"]}@{node["host"]}',
+            "true",
+        ]
 
-    result = subprocess.run(
-        ssh_command,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    if result.returncode != 0:
-        message = (result.stderr or result.stdout or "").strip() or f"ssh exited with status {result.returncode}"
-        raise RuntimeError(message)
+        result = subprocess.run(
+            ssh_command,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout or "").strip() or f"ssh exited with status {result.returncode}"
+            raise RuntimeError(message)
 
 @nodes_bp.route("/", methods=["GET"])
 @auth_required()
@@ -63,10 +69,24 @@ def get_nodes():
 
     conn = get_connection()
     if user["role"] in ("admin", "manager"):
-        rows = conn.execute("SELECT * FROM nodes ORDER BY created_at DESC").fetchall()
+        rows = conn.execute(
+            """
+            SELECT n.*, sc.name AS ssh_credential_name
+            FROM nodes n
+            LEFT JOIN ssh_credentials sc ON sc.id = n.ssh_credential_id
+            ORDER BY n.created_at DESC
+            """
+        ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM nodes WHERE user_id=? ORDER BY created_at DESC", (user["id"],)
+            """
+            SELECT n.*, sc.name AS ssh_credential_name
+            FROM nodes n
+            LEFT JOIN ssh_credentials sc ON sc.id = n.ssh_credential_id
+            WHERE n.user_id=?
+            ORDER BY n.created_at DESC
+            """,
+            (user["id"],),
         ).fetchall()
 
     nodes = [serialize_node(r) for r in rows]
@@ -81,17 +101,19 @@ def create_node():
     user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "create_jobs"):
+        return jsonify({"error": "Permission denied"}), 403
 
     try:
-        payload = load_node_payload(request.json or {})
+        payload = load_node_payload(request.json or {}, user=user)
     except NodeValidationError as exc:
         return jsonify({"error": str(exc)}), 400
 
     conn = get_connection()
     cur = conn.execute(
         """
-        INSERT INTO nodes (user_id, name, host, port, username, password, ssh_key_path)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO nodes (user_id, name, host, port, username, password, ssh_key_path, ssh_credential_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user["id"],
@@ -101,10 +123,21 @@ def create_node():
             payload["username"],
             payload["password"],
             payload["ssh_key_path"],
+            payload["ssh_credential_id"],
         ),
     )
     conn.commit()
-    node = serialize_node(conn.execute("SELECT * FROM nodes WHERE id=?", (cur.lastrowid,)).fetchone())
+    node = serialize_node(
+        conn.execute(
+            """
+            SELECT n.*, sc.name AS ssh_credential_name
+            FROM nodes n
+            LEFT JOIN ssh_credentials sc ON sc.id = n.ssh_credential_id
+            WHERE n.id=?
+            """,
+            (cur.lastrowid,),
+        ).fetchone()
+    )
     conn.close()
 
     if node:
@@ -125,6 +158,8 @@ def update_node(nid):
     user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "edit_jobs"):
+        return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
     node = _row(conn.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone())
@@ -140,7 +175,7 @@ def update_node(nid):
 
     try:
         before = node_audit_details(node)
-        payload = load_node_payload(request.json or {}, existing=node)
+        payload = load_node_payload(request.json or {}, existing=node, user=user)
     except NodeValidationError as exc:
         conn.close()
         return jsonify({"error": str(exc)}), 400
@@ -148,13 +183,24 @@ def update_node(nid):
     conn.execute(
         """
         UPDATE nodes 
-        SET name=:name, host=:host, port=:port, username=:username, password=:password, ssh_key_path=:ssh_key_path
+        SET name=:name, host=:host, port=:port, username=:username, password=:password,
+            ssh_key_path=:ssh_key_path, ssh_credential_id=:ssh_credential_id
         WHERE id=:id
         """,
         {**payload, "id": nid},
     )
     conn.commit()
-    updated = serialize_node(conn.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone())
+    updated = serialize_node(
+        conn.execute(
+            """
+            SELECT n.*, sc.name AS ssh_credential_name
+            FROM nodes n
+            LEFT JOIN ssh_credentials sc ON sc.id = n.ssh_credential_id
+            WHERE n.id=?
+            """,
+            (nid,),
+        ).fetchone()
+    )
     conn.close()
 
     if updated:
@@ -176,6 +222,8 @@ def delete_node(nid):
     user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "delete_jobs"):
+        return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
     node = _row(conn.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone())
@@ -211,6 +259,8 @@ def test_node(nid):
     user = get_request_user()
     if not user:
         return jsonify({"error": "User not found"}), 404
+    if not request_has_permission(user, "edit_jobs"):
+        return jsonify({"error": "Permission denied"}), 403
 
     conn = get_connection()
     node = _row(conn.execute("SELECT * FROM nodes WHERE id=?", (nid,)).fetchone())
@@ -223,11 +273,11 @@ def test_node(nid):
         return jsonify({"error": str(exc)}), 403
 
     try:
-        if node.get("ssh_key_path"):
+        if node.get("ssh_key_path") or node.get("ssh_credential_id"):
             _test_node_with_system_ssh(node)
         else:
             raise RuntimeError(
-                "SSH key path is required for remote node testing; password-based SSH is no longer supported"
+                "SSH credential or SSH key path is required for remote node testing; password-based SSH is no longer supported"
             )
         record_audit_event(
             "node.connection_tested",
@@ -248,4 +298,13 @@ def test_node(nid):
             target_name=node["name"],
             details={"status": "error", "error": error_message},
         )
-        return jsonify({"status": "error", "message": f"Connection failed: {error_message}"})
+        return (
+            jsonify(
+                {
+                    "status": "error",
+                    "error": error_message,
+                    "message": f"Connection failed: {error_message}",
+                }
+            ),
+            400,
+        )

@@ -53,7 +53,8 @@ def test_manual_job_run_persists_execution_and_live_events(api):
     listed = api.get("/api/jobs/", token=token)
     assert listed.status_code == 200
     stored = next(row for row in listed.json() if row["id"] == job_id)
-    assert "TEST_VAR" in stored["env_vars"]
+    assert "env_vars" not in stored
+    assert stored["has_env_vars"] is True
 
 
 def test_sync_manual_job_run_is_blocked_when_api_is_not_inline_debug(api):

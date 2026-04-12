@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -18,13 +19,58 @@ from services.execution_crypto import decrypt_field
 from services.execution_persistence import save_and_notify
 from services.execution_runtime import deregister_proc, emit_log, register_proc
 from services.job_queue import is_cancel_requested
-from services.sanitizer import get_warnings, sanitize_command
+from services.sanitizer import get_warnings, requires_shell_parsing, sanitize_command
+from services.ssh_credentials import load_accessible_credential, materialize_private_key
 
 log = logging.getLogger(__name__)
+_ENV_VAR_PATTERN = re.compile(r"\$(\w+|\{[^}]+\})")
+_ESCAPED_DOLLAR_SENTINEL = "__CM_ESCAPED_DOLLAR__"
 
 
 def _utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _expand_env_references(command, env):
+    result = []
+    i = 0
+    in_single = False
+    in_double = False
+
+    while i < len(command):
+        ch = command[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            result.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            result.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            if i + 1 < len(command) and command[i + 1] == "$":
+                result.append(_ESCAPED_DOLLAR_SENTINEL)
+                i += 2
+                continue
+            if i + 1 < len(command):
+                result.append(ch)
+                result.append(command[i + 1])
+                i += 2
+                continue
+        if ch == "$" and not in_single:
+            match = _ENV_VAR_PATTERN.match(command, i)
+            if match:
+                token = match.group(1)
+                key = token[1:-1] if token.startswith("{") and token.endswith("}") else token
+                result.append(str(env.get(key, "")))
+                i = match.end()
+                continue
+        result.append(ch)
+        i += 1
+
+    return "".join(result)
 
 
 def _load_ssh_target(job):
@@ -35,6 +81,7 @@ def _load_ssh_target(job):
     }
     key_path = job.get("ssh_key_path", "")
     password = decrypt_field(job.get("ssh_password", ""))
+    credential_id = job.get("ssh_credential_id")
 
     node_id = job.get("node_id")
     if node_id:
@@ -48,54 +95,61 @@ def _load_ssh_target(job):
             connect_args["username"] = node.get("username", "")
             key_path = node.get("ssh_key_path", "")
             password = decrypt_field(node.get("password", ""))
+            credential_id = node.get("ssh_credential_id")
 
-    return connect_args, key_path, password
+    credential = None
+    if credential_id:
+        credential = load_accessible_credential(credential_id, include_secret=True)
+
+    return connect_args, key_path, password, credential
 
 
 def _run_ssh_with_system_client(job, triggered_by, queue_id=None):
     job_id = job["id"]
     started_at = _utc_now_iso()
-    connect_args, key_path, _password = _load_ssh_target(job)
+    connect_args, key_path, _password, credential = _load_ssh_target(job)
     timeout = int(job.get("timeout_seconds") or 30) or 30
     remote_command = f"sh -lc {shlex.quote(job.get('command', ''))}"
-    ssh_command = [
-        "ssh",
-        "-i",
-        key_path,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "IdentityAgent=none",
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        "UserKnownHostsFile=/dev/null",
-        "-o",
-        f"ConnectTimeout={min(timeout, 10)}",
-        "-p",
-        str(connect_args["port"]),
-        f'{connect_args["username"]}@{connect_args["hostname"]}',
-        remote_command,
-    ]
-    emit_log(
-        job_id,
-        {
-            "type": "stdout",
-            "data": (
-                f"→ SSH {connect_args['username']}@{connect_args['hostname']}:"
-                f"{connect_args['port']} [system ssh]\n"
-            ),
-        },
-    )
-    exec_result = run_monitored_subprocess(
-        job_id,
-        ssh_command,
-        timeout=timeout,
-        queue_id=queue_id,
-    )
-    return _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout)
+    with materialize_private_key(credential) as credential_path:
+        active_key_path = credential_path or key_path
+        ssh_command = [
+            "ssh",
+            "-i",
+            active_key_path,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            f"ConnectTimeout={min(timeout, 10)}",
+            "-p",
+            str(connect_args["port"]),
+            f'{connect_args["username"]}@{connect_args["hostname"]}',
+            remote_command,
+        ]
+        emit_log(
+            job_id,
+            {
+                "type": "stdout",
+                "data": (
+                    f"→ SSH {connect_args['username']}@{connect_args['hostname']}:"
+                    f"{connect_args['port']} [system ssh]\n"
+                ),
+            },
+        )
+        exec_result = run_monitored_subprocess(
+            job_id,
+            ssh_command,
+            timeout=timeout,
+            queue_id=queue_id,
+        )
+        return _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout)
 
 
 def run_monitored_subprocess(
@@ -304,7 +358,7 @@ def _build_sandboxed_shell_command(job):
     return docker_cmd, container_name
 
 
-def _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout):
+def _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout, persist_result=True):
     job_id = job["id"]
     if exec_result["cancelled"]:
         emit_log(job_id, {"type": "stderr", "data": "Cancelled\n"})
@@ -332,11 +386,12 @@ def _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout):
         "triggered_by": triggered_by,
     }
     emit_log(job_id, {"type": "done", "exit_code": exec_result["exit_code"]})
-    save_and_notify(job, result)
+    if persist_result:
+        save_and_notify(job, result)
     return result
 
 
-def _run_shell_locally(job, triggered_by, queue_id=None):
+def _run_shell_locally(job, triggered_by, queue_id=None, persist_result=True):
     job_id = job["id"]
     command = job.get("command", "")
     started_at = _utc_now_iso()
@@ -348,18 +403,51 @@ def _run_shell_locally(job, triggered_by, queue_id=None):
     except Exception:
         pass
 
+    if requires_shell_parsing(command):
+        reason = (
+            "Complex shell syntax is only allowed with the Docker sandbox runner. "
+            "Use a simple argv-style command or enable SHELL_RUNNER=docker."
+        )
+        result = {
+            "job_id": job_id,
+            "started_at": started_at,
+            "ended_at": _utc_now_iso(),
+            "exit_code": -2,
+            "stdout": "",
+            "stderr": f"BLOCKED: {reason}",
+            "cpu_used": 0,
+            "mem_used": 0,
+            "triggered_by": triggered_by,
+        }
+        emit_log(job_id, {"type": "stderr", "data": f"⛔ Command blocked: {reason}"})
+        emit_log(job_id, {"type": "done", "exit_code": -2})
+        if persist_result:
+            save_and_notify(job, result)
+        return result
+
     timeout = int(job.get("timeout_seconds") or 0) or None
+    argv = [
+        token.replace(_ESCAPED_DOLLAR_SENTINEL, "$")
+        for token in shlex.split(_expand_env_references(command, env))
+    ]
     exec_result = run_monitored_subprocess(
         job_id,
-        ["/bin/sh", "-lc", command],
+        argv,
         timeout=timeout,
         env=env,
         queue_id=queue_id,
     )
-    return _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout)
+    return _finalize_shell_result(
+        job,
+        triggered_by,
+        exec_result,
+        started_at,
+        timeout,
+        persist_result=persist_result,
+    )
 
 
-def _run_shell_in_docker(job, triggered_by, queue_id=None):
+def _run_shell_in_docker(job, triggered_by, queue_id=None, persist_result=True):
     job_id = job["id"]
     started_at = _utc_now_iso()
     timeout = int(job.get("timeout_seconds") or 0) or None
@@ -387,10 +475,17 @@ def _run_shell_in_docker(job, triggered_by, queue_id=None):
         container_name=container_name,
         queue_id=queue_id,
     )
-    return _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout)
+    return _finalize_shell_result(
+        job,
+        triggered_by,
+        exec_result,
+        started_at,
+        timeout,
+        persist_result=persist_result,
+    )
 
 
-def run_shell(job, triggered_by, queue_id=None):
+def run_shell(job, triggered_by, queue_id=None, persist_result=True):
     job_id = job["id"]
     command = job.get("command", "")
     started_at = _utc_now_iso()
@@ -410,15 +505,26 @@ def run_shell(job, triggered_by, queue_id=None):
         }
         emit_log(job_id, {"type": "stderr", "data": f"⛔ Command blocked: {reason}"})
         emit_log(job_id, {"type": "done", "exit_code": -2})
-        save_and_notify(job, result)
+        if persist_result:
+            save_and_notify(job, result)
         return result
 
     for warning in get_warnings(command):
         emit_log(job_id, {"type": "stdout", "data": f"⚠️  Warning: {warning}\n"})
     try:
         if Config.SHELL_RUNNER == "docker":
-            return _run_shell_in_docker(job, triggered_by, queue_id=queue_id)
-        return _run_shell_locally(job, triggered_by, queue_id=queue_id)
+            return _run_shell_in_docker(
+                job,
+                triggered_by,
+                queue_id=queue_id,
+                persist_result=persist_result,
+            )
+        return _run_shell_locally(
+            job,
+            triggered_by,
+            queue_id=queue_id,
+            persist_result=persist_result,
+        )
     except Exception as exc:
         log.exception("Shell execution failed for job %s", job_id)
         if (
@@ -436,7 +542,12 @@ def run_shell(job, triggered_by, queue_id=None):
                     ),
                 },
             )
-            return _run_shell_locally(job, triggered_by, queue_id=queue_id)
+            return _run_shell_locally(
+                job,
+                triggered_by,
+                queue_id=queue_id,
+                persist_result=persist_result,
+            )
 
         result = {
             "job_id": job_id,
@@ -451,7 +562,8 @@ def run_shell(job, triggered_by, queue_id=None):
         }
         emit_log(job_id, {"type": "stderr", "data": str(exc)})
         emit_log(job_id, {"type": "done", "exit_code": -1})
-        save_and_notify(job, result)
+        if persist_result:
+            save_and_notify(job, result)
         return result
 
 
@@ -501,13 +613,21 @@ def run_http(job, triggered_by, queue_id=None):
 
 
 def run_ssh(job, triggered_by, queue_id=None):
-    connect_args, key_path, password = _load_ssh_target(job)
-    if key_path:
+    connect_args, key_path, password, credential = _load_ssh_target(job)
+    if key_path or credential:
         return _run_ssh_with_system_client(job, triggered_by, queue_id=queue_id)
-    del connect_args, password
     job_id = job["id"]
     started_at = _utc_now_iso()
-    message = "SSH key path is required for remote SSH execution; password-based SSH is no longer supported"
+    if password:
+        message = (
+            "Password-based SSH is no longer supported. Configure ssh_key_path on the job or node."
+        )
+    elif not connect_args.get("hostname"):
+        message = "SSH host is required for remote SSH execution."
+    elif not connect_args.get("username"):
+        message = "SSH username is required for remote SSH execution."
+    else:
+        message = "SSH key path is required for remote SSH execution."
     emit_log(job_id, {"type": "stderr", "data": message})
     result = {
         "job_id": job_id,

@@ -64,6 +64,7 @@ def import_jobs():
                 (user_id, name, command, job_type,
                  http_url, http_method, http_headers, http_body,
                  ssh_host, ssh_port, ssh_user, ssh_password, ssh_key_path,
+                 ssh_credential_id,
                  cron_expr, enabled, depends_on,
                  retry_count, retry_delay, timeout_seconds,
                  env_vars, tags, notify_on_fail, notify_on_recover)
@@ -71,6 +72,7 @@ def import_jobs():
                 (:user_id, :name, :command, :job_type,
                  :http_url, :http_method, :http_headers, :http_body,
                  :ssh_host, :ssh_port, :ssh_user, :ssh_password, :ssh_key_path,
+                 :ssh_credential_id,
                  :cron_expr, :enabled, :depends_on,
                  :retry_count, :retry_delay, :timeout_seconds,
                  :env_vars, :tags, :notify_on_fail, :notify_on_recover)
@@ -79,6 +81,7 @@ def import_jobs():
             )
             created += 1
         except Exception as e:
+            conn.rollback()
             errors.append(f"{j.get('name', '?')}: {str(e)}")
 
     conn.commit()

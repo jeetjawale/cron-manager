@@ -1,6 +1,6 @@
 import logging
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from config import Config
@@ -31,6 +31,7 @@ _TABLES_WITH_ID = {
     "password_reset_tokens",
     "execution_log_events",
     "runner_tasks",
+    "ssh_credentials",
 }
 
 
@@ -192,6 +193,28 @@ def get_connection():
         cursor.execute("SET TIME ZONE 'UTC'")
         cursor.close()
     return ConnectionWrapper(conn, from_pool=True)
+
+
+@contextmanager
+def connection_context():
+    """Context manager for database connections with guaranteed cleanup.
+
+    Usage:
+        with connection_context() as conn:
+            row = conn.execute("SELECT ...").fetchone()
+
+    Ensures connection is always returned to pool, even on exceptions.
+    Automatically rolls back uncommitted transactions on exit.
+    """
+    conn = get_connection()
+    try:
+        yield conn
+    except Exception:
+        with suppress(Exception):
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _ensure_migrations_table(conn):

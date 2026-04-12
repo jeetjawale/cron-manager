@@ -41,6 +41,7 @@ from routes.pipelines import pipelines_bp
 from routes.status import status_bp
 from routes.webhooks import webhooks_bp
 from routes.nodes import nodes_bp
+from routes.ssh_credentials import ssh_credentials_bp
 from services.executor import ensure_docker_sandbox_ready, normalize_legacy_env_vars, set_socketio
 from services.auth_helpers import (
     auth_required,
@@ -80,6 +81,7 @@ app.register_blueprint(webhooks_bp, url_prefix="/api/webhooks")
 app.register_blueprint(analytics_bp, url_prefix="/api/analytics")
 app.register_blueprint(pipelines_bp, url_prefix="/api/pipelines")
 app.register_blueprint(nodes_bp, url_prefix="/api/nodes")
+app.register_blueprint(ssh_credentials_bp, url_prefix="/api/ssh-credentials")
 _STARTED_AT = _time.time()
 
 
@@ -132,6 +134,10 @@ def health():
     oldest_pending_queue_seconds = 0
     oldest_runner_pending_seconds = 0
     heartbeats = {}
+    expected_services = ["scheduler"] if Config.RUN_SCHEDULER else []
+    if Config.WORKER_MODE == "external":
+        expected_services.extend(["worker", "runner"])
+    conn = None
     try:
         conn = _get_conn()
         pending_queue = conn.execute(
@@ -172,9 +178,11 @@ def health():
             (Config.PROCESS_STALE_SECONDS,),
         ).fetchall()
         heartbeats = {row["process_type"]: row["active"] for row in rows}
-        conn.close()
     except Exception:
         db_ok = False
+    finally:
+        if conn is not None:
+            conn.close()
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "ok" if db_ok else "error",
@@ -197,7 +205,7 @@ def health():
         },
         "stale_services": [
             service
-            for service in ("worker", "scheduler", "runner")
+            for service in expected_services
             if heartbeats.get(service, 0) == 0
         ],
     }, 200 if db_ok else 503
@@ -210,8 +218,9 @@ def metrics():
     if not user or not request_has_permission(user, "view_analytics"):
         return {"error": "Permission denied"}, 403
 
-    conn = _get_conn()
+    conn = None
     try:
+        conn = _get_conn()
         counts = {
             "jobs_total": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
             "executions_total": conn.execute("SELECT COUNT(*) FROM executions").fetchone()[0],
@@ -285,7 +294,8 @@ def metrics():
             ).fetchone()[0],
         }
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
     return counts
 
 

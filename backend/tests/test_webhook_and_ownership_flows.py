@@ -62,6 +62,49 @@ def test_webhook_generate_trigger_and_revoke(api):
     assert invalid.status_code == 404
 
 
+def test_webhook_trigger_rejects_invalid_payloads(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    job = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Webhook Validation Job",
+            "command": "echo webhook_validation",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 1,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=admin_token,
+    )
+    assert job.status_code == 201
+
+    generated = api.post_json(f"/api/webhooks/generate/{job.json()['id']}", {}, token=admin_token)
+    assert generated.status_code == 200
+    secret = generated.json()["webhook_secret"]
+
+    invalid_json = api.request(
+        "POST",
+        f"/api/webhooks/trigger/{secret}",
+        data="not-json",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert invalid_json.status_code == 400
+    assert "valid JSON" in invalid_json.json()["error"]
+
+    invalid_shape = api.post_json(f"/api/webhooks/trigger/{secret}", ["bad"])
+    assert invalid_shape.status_code == 400
+    assert "JSON object" in invalid_shape.json()["error"]
+
+
 def test_role_and_ownership_enforcement(api):
     admin = api.register("admin", "Admin123!")
     assert admin.status_code == 201
@@ -140,3 +183,85 @@ def test_role_and_ownership_enforcement(api):
 
     alice_pipeline_view = api.get(f"/api/pipelines/{pipeline_id}/runs", token=alice_token)
     assert alice_pipeline_view.status_code == 403
+
+
+def test_user_cannot_bind_job_to_another_users_node(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    alice = api.register("alice", "Alice123!")
+    assert alice.status_code == 201
+    alice_token = alice.json()["token"]
+
+    node = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Admin Node",
+            "host": "127.0.0.1",
+            "port": 22,
+            "username": "root",
+            "password": "",
+            "ssh_key_path": "/tmp/admin-node-key",
+        },
+        token=admin_token,
+    )
+    assert node.status_code == 201
+    node_id = node.json()["id"]
+
+    created = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Hijack Node",
+            "command": "echo nope",
+            "job_type": "shell",
+            "node_id": node_id,
+            "cron_expr": "* * * * *",
+            "enabled": 0,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=alice_token,
+    )
+    assert created.status_code == 403
+    assert "node_id is not accessible" in created.json()["error"]
+
+
+def test_bulk_actions_reject_missing_job_ids(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    admin_token = admin.json()["token"]
+
+    job = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Bulk Job",
+            "command": "echo bulk",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 0,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=admin_token,
+    )
+    assert job.status_code == 201
+    job_id = job.json()["id"]
+
+    bulk = api.post_json(
+        "/api/jobs/bulk",
+        {"action": "enable", "ids": [job_id, 999999]},
+        token=admin_token,
+    )
+    assert bulk.status_code == 404
+    assert "not found" in bulk.json()["error"]

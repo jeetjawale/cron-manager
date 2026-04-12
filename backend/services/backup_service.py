@@ -30,6 +30,7 @@ def serialize_export_job(job):
     item.pop("last_status", None)
     item.pop("webhook_secret", None)
     item.pop("ssh_password", None)
+    item.pop("ssh_credential_id", None)
     item.pop("env_vars", None)
     item.pop("user_id", None)
     item["has_env_vars"] = has_env_vars
@@ -48,6 +49,8 @@ def validate_import_job(job):
         raise BackupValidationError("Imported jobs must not include raw ssh_password values")
     if job.get("webhook_secret"):
         raise BackupValidationError("Imported jobs must not include webhook_secret values")
+    if job.get("ssh_credential_id"):
+        raise BackupValidationError("Imported jobs must not include managed ssh_credential_id values")
 
     env_vars = job.get("env_vars")
     if env_vars not in (None, "", "{}"):
@@ -75,6 +78,7 @@ def import_job_params(job, user_id):
         "ssh_user": job.get("ssh_user", ""),
         "ssh_password": job.get("ssh_password", ""),
         "ssh_key_path": job.get("ssh_key_path", ""),
+        "ssh_credential_id": None,
         "cron_expr": job.get("cron_expr", "* * * * *"),
         "enabled": 0,
         "depends_on": None,

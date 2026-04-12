@@ -66,6 +66,57 @@ def test_node_port_validation(api):
     assert "port must be an integer" in updated.json()["error"]
 
 
+def test_node_ssh_key_path_must_stay_within_configured_root(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    created = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Bad Key Path",
+            "host": "127.0.0.1",
+            "port": 22,
+            "username": "root",
+            "password": "",
+            "ssh_key_path": "/etc/ssh/id_rsa",
+        },
+        token=token,
+    )
+    assert created.status_code == 400
+    assert "ssh_key_path must stay within" in created.json()["error"]
+
+
+def test_job_ssh_key_path_must_stay_within_configured_root(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    created = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Bad Job Key Path",
+            "command": "echo nope",
+            "job_type": "ssh",
+            "ssh_host": "127.0.0.1",
+            "ssh_user": "root",
+            "ssh_key_path": "/etc/ssh/id_rsa",
+            "cron_expr": "* * * * *",
+            "enabled": 0,
+            "env_vars": "{}",
+            "tags": "[]",
+            "retry_count": 0,
+            "retry_delay": 1,
+            "timeout_seconds": 10,
+            "notify_on_fail": 0,
+            "notify_on_recover": 0,
+        },
+        token=token,
+    )
+    assert created.status_code == 400
+    assert "ssh_key_path must stay within" in created.json()["error"]
+
+
 def test_node_host_validation(api):
     admin = api.register("admin", "Admin123!")
     assert admin.status_code == 201
@@ -161,6 +212,32 @@ def test_password_based_node_is_rejected_in_production_runtime(api):
     )
     assert created.status_code == 400
     assert "SSH key path" in created.json()["error"] or "password-based remote nodes" in created.json()["error"]
+
+
+def test_node_test_connection_failure_returns_error_status(api):
+    admin = api.register("admin", "Admin123!")
+    assert admin.status_code == 201
+    token = admin.json()["token"]
+
+    created = api.post_json(
+        "/api/nodes/",
+        {
+            "name": "Unreachable Node",
+            "host": "127.0.0.1",
+            "port": 65022,
+            "username": "root",
+            "password": "",
+            "ssh_key_path": "/tmp/test-node-key",
+        },
+        token=token,
+    )
+    assert created.status_code == 201
+    node_id = created.json()["id"]
+
+    tested = api.post_json(f"/api/nodes/{node_id}/test", {}, token=token)
+    assert tested.status_code == 400
+    assert tested.json()["status"] == "error"
+    assert "Connection failed" in tested.json()["message"]
 
 
 def test_analytics_scope_applies_to_recent_failures_and_sparkline(api):

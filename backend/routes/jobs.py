@@ -79,28 +79,32 @@ def get_jobs():
 @auth_required()
 def create_job():
     user = get_request_user()
-    try:
-        p = load_job_payload(request.json or {})
-    except JobValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
-
     if not user:
         return jsonify({"error": "User not found"}), 404
     if not request_has_permission(user, "create_jobs"):
         return jsonify({"error": "Permission denied"}), 403
 
-    p["user_id"] = user["id"]
     conn = get_connection()
+    try:
+        p = load_job_payload(request.json or {}, user=user, conn=conn)
+    except JobPermissionError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 403
+    except JobValidationError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 400
+
+    p["user_id"] = user["id"]
     cur = conn.execute(
         """
         INSERT INTO jobs
         (user_id,node_id,name,command,job_type,http_url,http_method,http_headers,http_body,
-         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,
+         ssh_host,ssh_port,ssh_user,ssh_password,ssh_key_path,ssh_credential_id,
          cron_expr,enabled,depends_on,retry_count,retry_delay,
          timeout_seconds,env_vars,tags,notify_on_fail,notify_on_recover)
         VALUES
         (:user_id,:node_id,:name,:command,:job_type,:http_url,:http_method,:http_headers,:http_body,
-         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,
+         :ssh_host,:ssh_port,:ssh_user,:ssh_password,:ssh_key_path,:ssh_credential_id,
          :cron_expr,:enabled,:depends_on,:retry_count,:retry_delay,
          :timeout_seconds,:env_vars,:tags,:notify_on_fail,:notify_on_recover)
     """,
@@ -146,8 +150,11 @@ def update_job(jid):
 
     incoming = request.json or {}
     try:
-        p = load_job_payload(incoming, existing_job=job)
+        p = load_job_payload(incoming, existing_job=job, user=user, conn=conn)
         p["id"] = jid
+    except JobPermissionError as exc:
+        conn.close()
+        return jsonify({"error": str(exc)}), 403
     except JobValidationError as exc:
         conn.close()
         return jsonify({"error": str(exc)}), 400
@@ -159,6 +166,7 @@ def update_job(jid):
         http_url=:http_url,http_method=:http_method,http_headers=:http_headers,
         http_body=:http_body,ssh_host=:ssh_host,ssh_port=:ssh_port,
         ssh_user=:ssh_user,ssh_password=:ssh_password,ssh_key_path=:ssh_key_path,
+        ssh_credential_id=:ssh_credential_id,
         cron_expr=:cron_expr,enabled=:enabled,depends_on=:depends_on,
         retry_count=:retry_count,retry_delay=:retry_delay,
         timeout_seconds=:timeout_seconds,env_vars=:env_vars,tags=:tags,
@@ -343,7 +351,14 @@ def cancel_job_route(jid):
             target_name=job["name"],
             details={"queue_ids": [entry["id"] for entry in queue_updates]} if queue_updates else None,
         )
-        return jsonify({"status": "cancelled", "job_id": jid})
+        return jsonify(
+            {
+                "status": "cancel_requested",
+                "job_id": jid,
+                "queue_updates": queue_updates,
+                "signal_sent": bool(killed),
+            }
+        )
 
     queue_updates = request_job_cancel(jid)
     if queue_updates:
@@ -382,16 +397,18 @@ def bulk_action():
 
     conn = get_connection()
     ph = ",".join("?" * len(ids))
+    jobs = [dict(row) for row in conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()]
 
-    # BUG FIX: regular users can only bulk-act on their own jobs
-    if user["role"] == "user":
-        jobs = conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()
-        for job in jobs:
-            try:
-                ensure_can_modify(user, dict(job))
-            except JobPermissionError:
-                conn.close()
-                return jsonify({"error": "Permission denied on one or more jobs"}), 403
+    if len(jobs) != len(set(ids)):
+        conn.close()
+        return jsonify({"error": "One or more jobs were not found"}), 404
+
+    for job in jobs:
+        try:
+            ensure_can_modify(user, job)
+        except JobPermissionError:
+            conn.close()
+            return jsonify({"error": "Permission denied on one or more jobs"}), 403
 
     if action == "delete":
         for jid in ids:
@@ -400,9 +417,8 @@ def bulk_action():
         conn.execute(f"DELETE FROM jobs WHERE id IN ({ph})", ids)
     elif action == "enable":
         conn.execute(f"UPDATE jobs SET enabled=1 WHERE id IN ({ph})", ids)
-        jobs = conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()
         for job in jobs:
-            schedule_job(dict(job))
+            schedule_job({**job, "enabled": 1})
     elif action == "disable":
         conn.execute(f"UPDATE jobs SET enabled=0 WHERE id IN ({ph})", ids)
         for jid in ids:
@@ -414,10 +430,10 @@ def bulk_action():
         f"job.bulk_{action}",
         "job_bulk",
         actor=user,
-        target_name=f"{len(ids)} jobs",
-        details={"count": len(ids), "ids": ids},
+        target_name=f"{len(jobs)} jobs",
+        details={"count": len(jobs), "ids": [job["id"] for job in jobs]},
     )
-    return jsonify({"success": True, "affected": len(ids), "action": action})
+    return jsonify({"success": True, "affected": len(jobs), "action": action})
 
 
 @jobs_bp.route("/tags", methods=["GET"])

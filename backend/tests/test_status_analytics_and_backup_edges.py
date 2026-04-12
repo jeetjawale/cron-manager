@@ -65,6 +65,11 @@ def test_status_badge_and_analytics_filters(api):
     status_detail = api.get(f"/api/status/jobs/{admin_job_id}", token=admin_token)
     assert status_detail.status_code == 200
     assert status_detail.json()["job"]["id"] == admin_job_id
+    assert status_detail.json()["job"]["ssh_password"] is False
+    assert status_detail.json()["job"]["webhook_enabled"] is False
+    assert "env_vars" not in status_detail.json()["job"]
+    assert status_detail.json()["job"]["has_env_vars"] is True
+    assert "webhook_secret" not in status_detail.json()["job"]
     assert len(status_detail.json()["executions"]) >= 1
 
     status_denied = api.get(f"/api/status/jobs/{admin_job_id}", token=alice_token)
