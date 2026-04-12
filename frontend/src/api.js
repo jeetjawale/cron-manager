@@ -102,6 +102,9 @@ export const createNode = (d) => api.post("/nodes/", d);
 export const updateNode = (id, d) => api.put(`/nodes/${id}`, d);
 export const deleteNode = (id) => api.delete(`/nodes/${id}`);
 export const testNode = (id) => api.post(`/nodes/${id}/test`);
+export const getSshCredentials = () => api.get("/ssh-credentials/");
+export const createSshCredential = (d) => api.post("/ssh-credentials/", d);
+export const deleteSshCredential = (id) => api.delete(`/ssh-credentials/${id}`);
 
 // Auth
 export const loginUser = (d) => api.post("/auth/login", d);

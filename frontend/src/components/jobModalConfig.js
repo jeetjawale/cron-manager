@@ -12,6 +12,7 @@ export const BLANK = {
   ssh_user: "",
   ssh_password: "",
   ssh_key_path: "",
+  ssh_credential_id: "",
   cron_expr: "",
   enabled: 1,
   depends_on: "",

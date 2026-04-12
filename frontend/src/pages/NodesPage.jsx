@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react'
-import { getNodes, createNode, updateNode, deleteNode, testNode } from '../api'
+import { getNodes, createNode, updateNode, deleteNode, testNode, getSshCredentials } from '../api'
 import { EmptyState, EntityRow, EntityRowCard, MetaPill, ModalShell } from '../components/AppUI'
+import SshCredentialModal from '../components/SshCredentialModal'
 
 function nodeStatus(node) {
+  if (node.ssh_credential_id) {
+    return {
+      tone: 'green',
+      label: 'Ready',
+      detail: `Managed credential${node.ssh_credential_name ? `: ${node.ssh_credential_name}` : ''}.`,
+    }
+  }
   if (node.ssh_key_path) {
     return {
       tone: 'green',
@@ -31,6 +39,7 @@ export default function NodesPage() {
   const [modal, setModal]       = useState(false)
   const [editing, setEditing]   = useState(null)
   const [testing, setTesting]   = useState({})
+  const [credentialModal, setCredentialModal] = useState(false)
 
   const load = async () => {
     try {
@@ -77,6 +86,9 @@ export default function NodesPage() {
             </p>
           </div>
           <div className="page-actions">
+            <button className="btn btn-g" onClick={() => setCredentialModal(true)}>
+              New Credential
+            </button>
             <button className="btn btn-p" onClick={() => { setEditing(null); setModal(true) }}>
               <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
@@ -128,7 +140,11 @@ export default function NodesPage() {
                 <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
                   <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
                   <MetaPill mono>{n.username}@{n.host}:{n.port}</MetaPill>
-                  {n.ssh_key_path ? (
+                  {n.ssh_credential_id ? (
+                    <MetaPill tone="green">
+                      Managed credential{n.ssh_credential_name ? `: ${n.ssh_credential_name}` : ""}
+                    </MetaPill>
+                  ) : n.ssh_key_path ? (
                     <MetaPill tone="accent">
                       <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8"/>
@@ -197,6 +213,12 @@ export default function NodesPage() {
           onSaved={() => { setModal(false); load() }}
         />
       )}
+      {credentialModal && (
+        <SshCredentialModal
+          onClose={() => setCredentialModal(false)}
+          onSaved={() => load()}
+        />
+      )}
     </div>
   )
 }
@@ -207,11 +229,16 @@ function NodeModal({ node, onClose, onSaved }) {
   const [port, setPort]               = useState(node?.port || 22)
   const [username, setUsername]       = useState(node?.username || 'root')
   const [sshKeyPath, setSshKeyPath]   = useState(node?.ssh_key_path || '')
-  
-  const [authMode, setAuthMode]       = useState(node?.ssh_key_path ? 'key' : 'password')
+  const [sshCredentialId, setSshCredentialId] = useState(node?.ssh_credential_id || '')
+  const [credentials, setCredentials] = useState([])
+  const [credentialModal, setCredentialModal] = useState(false)
 
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
+
+  useEffect(() => {
+    getSshCredentials().then((res) => setCredentials(res.data)).catch(() => setCredentials([]))
+  }, [])
 
   const validateHost = (value) => {
     const trimmed = value.trim()
@@ -233,8 +260,8 @@ function NodeModal({ node, onClose, onSaved }) {
       setFormError(hostError)
       return
     }
-    if (authMode === 'key' && !sshKeyPath.trim()) {
-      setFormError('Enter an SSH private key path.')
+    if (!sshCredentialId && !sshKeyPath.trim()) {
+      setFormError('Select a managed SSH credential or enter an SSH private key path.')
       return
     }
     setFormError('')
@@ -243,7 +270,8 @@ function NodeModal({ node, onClose, onSaved }) {
       const data = {
         name, host, port: Number(port), username,
         password: '',
-        ssh_key_path: sshKeyPath
+        ssh_key_path: sshKeyPath,
+        ssh_credential_id: sshCredentialId || null,
       }
       node ? await updateNode(node.id, data) : await createNode(data)
       onSaved()
@@ -297,22 +325,41 @@ function NodeModal({ node, onClose, onSaved }) {
 
           <div className="auth-panel">
             <div className="result-banner info" style={{ marginBottom: 10 }}>
-              Remote nodes are SSH key only. Password-based SSH is no longer supported.
+              Managed SSH credentials are recommended for deployed environments. Legacy server-side key paths still work where allowed.
             </div>
-            <div className="auth-toggle-row">
-               <label className={`auth-toggle ${authMode==='key' ? 'active' : ''}`}>
-                 <input type="radio" value="key" checked={authMode==='key'} onChange={()=>setAuthMode('key')}/> Identity Key
-               </label>
+            <div>
+              <label className="lbl">Managed SSH Credential</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <select className="inp" value={sshCredentialId} onChange={(e) => setSshCredentialId(e.target.value)} style={{ flex: 1 }}>
+                  <option value="">Select a credential…</option>
+                  {credentials.map((credential) => (
+                    <option key={credential.id} value={credential.id}>
+                      {credential.name} ({credential.fingerprint})
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-g" onClick={() => setCredentialModal(true)}>
+                  New
+                </button>
+              </div>
+              <p className="form-hint">Paste the private key into CronManager once, then reuse it safely across nodes and SSH jobs.</p>
             </div>
 
-            {authMode === 'key' && (
-              <div>
-                <label className="lbl">SSH Private Key Absolute Path</label>
-                <input className="inp" value={sshKeyPath} onChange={e => setSshKeyPath(e.target.value)} placeholder="/home/user/.ssh/id_rsa" />
-                <p className="form-hint">Use an absolute filesystem path available to the backend host. This is the only supported auth mode for remote nodes.</p>
-              </div>
-            )}
+            <div>
+              <label className="lbl">Legacy SSH Private Key Absolute Path</label>
+              <input className="inp" value={sshKeyPath} onChange={e => setSshKeyPath(e.target.value)} placeholder="/home/user/.ssh/id_rsa" />
+              <p className="form-hint">Optional fallback for existing self-hosted setups where the backend already has access to a key file.</p>
+            </div>
           </div>
+          {credentialModal && (
+            <SshCredentialModal
+              onClose={() => setCredentialModal(false)}
+              onSaved={(credential) => {
+                setCredentials((current) => [credential, ...current])
+                setSshCredentialId(String(credential.id))
+              }}
+            />
+          )}
     </ModalShell>
   )
 }

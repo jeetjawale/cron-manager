@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { createJob, updateJob, generateCron, checkCommand, getNodes } from "../api";
+import { createJob, updateJob, generateCron, checkCommand, getNodes, getSshCredentials } from "../api";
 import { ModalShell } from "./AppUI";
 import { BLANK, METHODS } from "./jobModalConfig";
+import SshCredentialModal from "./SshCredentialModal";
 import {
   Field,
   JobTypeTab,
@@ -39,9 +40,12 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState(job?.job_type || "shell");
   const [nodes, setNodes] = useState([]);
+  const [credentials, setCredentials] = useState([]);
+  const [credentialModal, setCredentialModal] = useState(false);
 
   useEffect(() => {
     getNodes().then(r => setNodes(r.data)).catch(console.error);
+    getSshCredentials().then(r => setCredentials(r.data)).catch(console.error);
   }, []);
 
   // ← MUST be inside the component
@@ -114,6 +118,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
     }
     if (form.job_type === "ssh" && !form.node_id && !form.ssh_host.trim()) {
       alert("Host or Remote Node required");
+      return;
+    }
+    if (form.job_type === "ssh" && !form.node_id && !form.ssh_credential_id && !form.ssh_key_path.trim()) {
+      alert("Select a managed SSH credential or enter an SSH key path");
       return;
     }
     if (form.job_type === "port" && !form.ssh_host.trim()) {
@@ -327,6 +335,26 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                       placeholder="ubuntu"
                     />
                   </Field>
+                  <Field label="Managed SSH Credential">
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <select
+                        className="inp"
+                        value={form.ssh_credential_id || ""}
+                        onChange={(e) => set("ssh_credential_id", e.target.value ? Number(e.target.value) : "")}
+                        style={{ flex: 1 }}
+                      >
+                        <option value="">Select a credential…</option>
+                        {credentials.map((credential) => (
+                          <option key={credential.id} value={credential.id}>
+                            {credential.name} ({credential.fingerprint})
+                          </option>
+                        ))}
+                      </select>
+                      <button type="button" className="btn btn-g" onClick={() => setCredentialModal(true)}>
+                        New
+                      </button>
+                    </div>
+                  </Field>
                   <Field label="SSH Key Path">
                     <input
                       className="inp mono"
@@ -335,6 +363,9 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                       placeholder="/home/jeet/.ssh/id_rsa"
                     />
                   </Field>
+                  <SoftPanel tone="green" style={{ fontSize: 12 }}>
+                    Managed SSH credentials are preferred. Legacy key-path execution remains available for existing self-hosted setups.
+                  </SoftPanel>
                 </>
               )}
 
@@ -603,6 +634,15 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
             />
           </div>
         </div>
+        {credentialModal && (
+          <SshCredentialModal
+            onClose={() => setCredentialModal(false)}
+            onSaved={(credential) => {
+              setCredentials((current) => [credential, ...current]);
+              set("ssh_credential_id", credential.id);
+            }}
+          />
+        )}
     </ModalShell>
   );
 }
