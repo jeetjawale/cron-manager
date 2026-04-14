@@ -2,9 +2,9 @@ import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from config import Config
 from models.database import get_connection
 
-from config import Config
 from services.audit import record_audit_event
 from services.auth_tokens import prune_blocklisted_tokens
 from services.job_queue import enqueue_job

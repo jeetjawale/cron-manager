@@ -1,6 +1,9 @@
 """Tests for scheduler cleanup jobs and auth token replay protection."""
+import json
 import sys
 from pathlib import Path
+
+import routes.jobs as jobs_module
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -84,9 +87,6 @@ def test_scheduler_start_sets_running_flag(monkeypatch):
 # ---------------------------------------------------------------------------
 # Bulk action rate limiting
 # ---------------------------------------------------------------------------
-
-import json
-import routes.jobs as jobs_module
 
 
 def test_bulk_rate_limit_constants(monkeypatch):
