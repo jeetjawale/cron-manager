@@ -4,6 +4,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from models.database import get_connection
 
+from config import Config
+from services.audit import record_audit_event
+from services.auth_tokens import prune_blocklisted_tokens
 from services.job_queue import enqueue_job
 
 log = logging.getLogger(__name__)
@@ -58,6 +61,7 @@ def schedule_job(job):
         id=str(job["id"]),
         name=job["name"],
         replace_existing=True,
+        misfire_grace_time=600,
     )
     log.info("Scheduled: %s [%s]", job["name"], job["cron_expr"])
 
@@ -86,9 +90,58 @@ def sync_jobs():
         schedule_job(job)
 
 
+def _clear_stale_running_jobs():
+    """Clear jobs stuck in is_running=1 because their worker died."""
+    threshold = Config.PROCESS_STALE_JOB_THRESHOLD_SECONDS
+    conn = get_connection()
+    try:
+        result = conn.execute(
+            """
+            UPDATE jobs
+            SET is_running = 0, running_since = NULL, running_instance_id = NULL
+            WHERE is_running = 1
+              AND running_since < CURRENT_TIMESTAMP - INTERVAL '1 second' * ?
+            """,
+            (threshold,),
+        )
+        conn.commit()
+        cleared = result.rowcount
+        if cleared > 0:
+            log.info("Cleared %d stale running job(s)", cleared)
+            record_audit_event(
+                "scheduler.stale_jobs_cleared",
+                "job",
+                actor=None,
+                details={"cleared_count": cleared, "threshold_seconds": threshold},
+            )
+    finally:
+        conn.close()
+
+
 def start_scheduler():
     if is_scheduler_running():
         return
     scheduler.start()
+
+    # Periodic cleanup of jobs stuck in running state (worker crashed mid-execution)
+    scheduler.add_job(
+        func=_clear_stale_running_jobs,
+        trigger=CronTrigger(hour="*", minute="*/5"),  # every 5 minutes
+        id="__cm_stale_running_cleanup__",
+        name="Clear stale running jobs",
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
+
+    # Periodic cleanup of expired token blocklist entries
+    scheduler.add_job(
+        func=prune_blocklisted_tokens,
+        trigger=CronTrigger(hour="*", minute="*/30"),  # every 30 minutes
+        id="__cm_blocklist_prune__",
+        name="Prune expired token blocklist",
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
     sync_jobs()
     log.info("Scheduler started")

@@ -4,6 +4,7 @@ import time
 
 from config import Config
 from models.database import get_connection
+from services.audit import record_audit_event
 
 
 def _hash_token(token):
@@ -114,13 +115,35 @@ def rotate_refresh_token(raw_token):
 
 def prune_refresh_tokens():
     conn = get_connection()
-    conn.execute("DELETE FROM refresh_tokens WHERE expires_at < ?", (int(time.time()),))
+    now = int(time.time())
+    result = conn.execute(
+        "DELETE FROM refresh_tokens WHERE expires_at < ?", (now,)
+    )
+    deleted = result.rowcount
     conn.commit()
     conn.close()
+    if deleted > 0:
+        record_audit_event(
+            "token.refresh_tokens_pruned",
+            "token",
+            actor=None,
+            details={"deleted_count": deleted},
+        )
 
 
 def prune_blocklisted_tokens():
     conn = get_connection()
-    conn.execute("DELETE FROM token_blocklist WHERE expires_at < ?", (int(time.time()),))
+    now = int(time.time())
+    result = conn.execute(
+        "DELETE FROM token_blocklist WHERE expires_at < ?", (now,)
+    )
+    deleted = result.rowcount
     conn.commit()
     conn.close()
+    if deleted > 0:
+        record_audit_event(
+            "token.blocklist_pruned",
+            "token",
+            actor=None,
+            details={"deleted_count": deleted},
+        )
