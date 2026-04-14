@@ -18,6 +18,59 @@ from services.scheduler import schedule_job, unschedule_job
 
 jobs_bp = Blueprint("jobs", __name__)
 
+# Per-user bulk action rate limiting: max bulk requests per window
+BULK_RATE_LIMIT = 20          # max requests
+BULK_RATE_WINDOW = 60         # seconds
+
+
+def _check_bulk_rate_limit(user_id):
+    """Return True if user is within bulk action rate limit, False if limited."""
+    import time
+    now = time.time()
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT timestamps FROM bulk_action_rate_limits WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        timestamps = []
+        if row:
+            timestamps = json.loads(row["timestamps"])
+        # Keep only timestamps within the window
+        recent = [t for t in timestamps if now - t < BULK_RATE_WINDOW]
+        return len(recent) < BULK_RATE_LIMIT
+    finally:
+        conn.close()
+
+
+def _record_bulk_attempt(user_id):
+    """Record a bulk action attempt for rate limiting purposes."""
+    import time
+    now = time.time()
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT timestamps FROM bulk_action_rate_limits WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        timestamps = []
+        if row:
+            timestamps = json.loads(row["timestamps"])
+        # Keep only timestamps within the lockout window
+        recent = [t for t in timestamps if now - t < BULK_RATE_WINDOW * 2]
+        recent.append(now)
+        conn.execute(
+            """
+            INSERT INTO bulk_action_rate_limits (user_id, timestamps)
+            VALUES (?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET timestamps = EXCLUDED.timestamps
+            """,
+            (user_id, json.dumps(recent)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
 
 def _row(row):
     return dict(row) if row else None
@@ -386,11 +439,38 @@ def bulk_action():
     if not ids or action not in ("enable", "disable", "delete"):
         return jsonify({"error": "Invalid action or empty ids"}), 400
 
+    # Per-user rate limit: reject if too many bulk requests in short window
+    if not _check_bulk_rate_limit(user["id"]):
+        record_audit_event(
+            "bulk_action.rate_limited",
+            "job_bulk",
+            actor=user,
+            details={"action": action, "id_count": len(ids)},
+        )
+        return jsonify({"error": "Too many bulk requests. Please try again later."}), 429
+
+    _record_bulk_attempt(user["id"])
+
+    if not ids or action not in ("enable", "disable", "delete"):
+        return jsonify({"error": "Invalid action or empty ids"}), 400
+
     # Validate that all ids are integers to prevent type confusion
     try:
         ids = [int(i) for i in ids]
     except (ValueError, TypeError):
         return jsonify({"error": "All ids must be integers"}), 400
+
+    MAX_BULK_IDS = 1000
+    if len(ids) > MAX_BULK_IDS:
+        record_audit_event(
+            "bulk_action.rejected",
+            "job",
+            actor=user,
+            details={"requested_count": len(ids), "max_allowed": MAX_BULK_IDS},
+        )
+        return jsonify(
+            {"error": f"Bulk action limited to {MAX_BULK_IDS} IDs per request"}
+        ), 400
 
     if not user:
         return jsonify({"error": "User not found"}), 404
