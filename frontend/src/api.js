@@ -17,6 +17,7 @@ const SESSION_KEYS = [
 const api = axios.create({
   baseURL: BASE,
   withCredentials: true,
+  timeout: 30000,
 });
 
 const clearSession = () => {

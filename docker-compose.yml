@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: cronmanager
       POSTGRES_USER: cronmanager
-      POSTGRES_PASSWORD: example-password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?PostgreSQL password must be set via POSTGRES_PASSWORD env var}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cronmanager -d cronmanager"]
       interval: 10s
@@ -23,7 +23,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DATABASE_URL: postgresql://cronmanager:${POSTGRES_PASSWORD}@postgres:5432/cronmanager
       DEBUG: "false"
       PORT: "5000"
       FRONTEND_URL: http://localhost:4173
@@ -33,8 +33,8 @@ services:
       ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
       UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
-      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set — generate with: python -c "import secrets; print(secrets.token_hex(32))"}
+      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set — generate with: python -c "import secrets; print(secrets.token_hex(32))"}
     ports:
       - "5000:5000"
     volumes:
@@ -49,15 +49,15 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DATABASE_URL: postgresql://cronmanager:${POSTGRES_PASSWORD}@postgres:5432/cronmanager
       DEBUG: "false"
       WORKER_MODE: external
       SHELL_RUNNER: docker
       ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
       UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
-      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "scripts/run_worker.py"]
@@ -70,7 +70,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DATABASE_URL: postgresql://cronmanager:${POSTGRES_PASSWORD}@postgres:5432/cronmanager
       DEBUG: "false"
       WORKER_MODE: external
       RUN_SCHEDULER: "true"
@@ -78,8 +78,8 @@ services:
       ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
       UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
-      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "scripts/run_scheduler.py"]
@@ -92,7 +92,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://cronmanager:example-password@postgres:5432/cronmanager
+      DATABASE_URL: postgresql://cronmanager:${POSTGRES_PASSWORD}@postgres:5432/cronmanager
       DEBUG: "false"
       WORKER_MODE: external
       RUN_SCHEDULER: "false"
@@ -100,8 +100,8 @@ services:
       ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
       UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: example-jwt-secret-change-me-before-production
-      FIELD_ENCRYPT_KEY: example-field-encryption-key-change-me-before-production
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "scripts/run_runner.py"]

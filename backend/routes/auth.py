@@ -336,14 +336,47 @@ def login():
 
 @auth_bp.route("/refresh", methods=["POST"])
 def refresh():
-    user, refresh_token, refresh_expires_at = rotate_refresh_token(
-        request.cookies.get(Config.REFRESH_TOKEN_COOKIE_NAME, "")
-    )
+    raw_token = request.cookies.get(Config.REFRESH_TOKEN_COOKIE_NAME, "")
+
+    # Capture the current access token's JTI before rotation so we can blocklist it.
+    # Blocklisting prevents replay with a stolen refresh token: even if an attacker
+    # uses the refresh token after the legitimate user already refreshed, the old
+    # access token is immediately invalidated.
+    try:
+        verify_jwt_in_request(optional=True)
+        old_jwt = get_jwt()
+        old_jti = old_jwt.get("jti") if old_jwt else None
+    except Exception:
+        old_jti = None
+
+    user, refresh_token, refresh_expires_at = rotate_refresh_token(raw_token)
     if not user:
         response = jsonify({"error": "Refresh token invalid or expired"})
         _clear_refresh_cookie(response)
         response.status_code = 401
         return response
+
+    # Blocklist the old access token JTI to prevent replay attacks
+    if old_jti:
+        try:
+            conn = get_connection()
+            conn.execute(
+                """
+                INSERT INTO token_blocklist (jti, expires_at) VALUES (?, ?)
+                ON CONFLICT (jti) DO NOTHING
+                """,
+                (old_jti, old_jwt.get("exp")),
+            )
+            conn.commit()
+            conn.close()
+            record_audit_event(
+                "token.replay_blocklisted",
+                "token",
+                actor=user,
+                details={"old_jti": old_jti, "old_exp": old_jwt.get("exp")},
+            )
+        except Exception:
+            pass  # Non-critical: blocklist failure shouldn't break the refresh
 
     response = jsonify(_make_auth_payload(user))
     _set_refresh_cookie(response, refresh_token, refresh_expires_at)

@@ -72,22 +72,29 @@ SCHEDULER_SERVICE_FILE="/etc/systemd/system/cron-manager-scheduler.service"
 RUNNER_SERVICE_FILE="/etc/systemd/system/cron-manager-runner.service"
 ENV_FILE="/etc/cron-manager.env"
 
+# Require operator to pre-create the env file with real secrets
 if [ ! -f "$ENV_FILE" ]; then
-cat > "$ENV_FILE" <<EOF
-DATABASE_URL=postgresql://cronmanager:example-password@localhost:5432/cronmanager
-DEBUG=false
-FRONTEND_URL=http://localhost
-COOKIE_SECURE=false
-WORKER_MODE=external
-SHELL_RUNNER=docker
-ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=false
-UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=false
-RUN_SCHEDULER=false
-JWT_SECRET_KEY=example-jwt-secret-change-me-before-production
-FIELD_ENCRYPT_KEY=example-field-encryption-key-change-me-before-production
-EOF
-chmod 600 "$ENV_FILE"
-echo "✅ Created $ENV_FILE. Review and replace placeholder secrets before exposing the app."
+    echo "❌ $ENV_FILE does not exist."
+    echo "   Create it first with real secrets. Example:"
+    echo "   POSTGRES_PASSWORD=$(python3 -c "import secrets; print(secrets.token_hex(16))")"
+    echo "   JWT_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")"
+    echo "   FIELD_ENCRYPT_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")"
+    exit 1
+fi
+
+# Validate that placeholder values have been replaced
+source "$ENV_FILE"
+if [ "${POSTGRES_PASSWORD:-}" = "example-password" ] || [ "${POSTGRES_PASSWORD:-}" = "" ]; then
+    echo "❌ POSTGRES_PASSWORD in $ENV_FILE is still the example value. Set a real password."
+    exit 1
+fi
+if [ "${JWT_SECRET_KEY:-}" = "example-jwt-secret-change-me-before-production" ] || [ "${JWT_SECRET_KEY:-}" = "" ]; then
+    echo "❌ JWT_SECRET_KEY in $ENV_FILE is still the example value. Generate a real secret."
+    exit 1
+fi
+if [ "${FIELD_ENCRYPT_KEY:-}" = "example-field-encryption-key-change-me-before-production" ] || [ "${FIELD_ENCRYPT_KEY:-}" = "" ]; then
+    echo "❌ FIELD_ENCRYPT_KEY in $ENV_FILE is still the example value. Generate a real key."
+    exit 1
 fi
 
 cat > "$API_SERVICE_FILE" <<EOF
