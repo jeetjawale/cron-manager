@@ -216,3 +216,6 @@ frontend/dist/
 frontend/playwright-report/
 frontend/test-results/
 backend/logs/
+
+
+CLAUDE.md
