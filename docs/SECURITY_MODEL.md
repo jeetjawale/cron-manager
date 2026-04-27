@@ -29,7 +29,8 @@ What it does not do:
 
 Operational implication:
 
-- If the API, worker, or scheduler can talk to the Docker daemon, especially through `/var/run/docker.sock`, those processes should be treated as high trust and close to host-level privilege.
+- Only the runner service has Docker daemon access. API, worker, and scheduler do NOT have Docker socket access.
+- The runner should be treated as high trust and close to host-level privilege.
 
 ### `SHELL_RUNNER=local`
 
@@ -38,16 +39,6 @@ This mode runs shell jobs directly on the host with `/bin/sh -lc`.
 - It is acceptable only for local development or tightly controlled debugging.
 - It is rejected automatically when `DEBUG=false`.
 - It should never be presented as a production isolation boundary.
-
-### Unsafe Fallback
-
-`ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=true` permits a debug-only downgrade from Docker execution to direct host execution if Docker is unavailable.
-
-- This is intentionally disabled by default.
-- It requires `UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=true`.
-- It is rejected when `DEBUG=false`.
-
-Use it only when you are explicitly debugging local development behavior and you understand that shell jobs may run directly on the host.
 
 ## Recommended Production Posture
 

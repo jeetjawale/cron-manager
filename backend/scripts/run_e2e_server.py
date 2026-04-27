@@ -22,7 +22,6 @@ def _configure_env():
     os.environ.setdefault("RUN_SCHEDULER", "false")
     os.environ.setdefault("WORKER_MODE", "inline")
     os.environ.setdefault("SHELL_RUNNER", "local")
-    os.environ.setdefault("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK", "false")
     os.environ.setdefault("SKIP_SANDBOX_WARMUP", "true")
     os.environ.setdefault("JWT_SECRET_KEY", "example-e2e-jwt-secret")
     os.environ.setdefault(

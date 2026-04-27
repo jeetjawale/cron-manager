@@ -71,7 +71,6 @@ def server_env():
             "RUN_SCHEDULER": "false",
             "WORKER_MODE": "inline",
             "SHELL_RUNNER": "local",
-            "ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK": "false",
             "JWT_SECRET_KEY": "example-test-jwt-secret",
             "FIELD_ENCRYPT_KEY": "example-test-field-key",
             "SSH_KEY_ROOT": "/tmp",

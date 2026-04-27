@@ -30,8 +30,6 @@ services:
       RUN_SCHEDULER: "false"
       WORKER_MODE: external
       SHELL_RUNNER: docker
-      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
-      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
@@ -51,8 +49,6 @@ services:
       DEBUG: "false"
       WORKER_MODE: external
       SHELL_RUNNER: docker
-      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
-      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
@@ -71,8 +67,6 @@ services:
       WORKER_MODE: external
       RUN_SCHEDULER: "true"
       SHELL_RUNNER: docker
-      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
-      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
@@ -93,8 +87,6 @@ services:
       WORKER_MODE: external
       RUN_SCHEDULER: "false"
       SHELL_RUNNER: docker
-      ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
-      UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}

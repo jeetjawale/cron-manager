@@ -42,8 +42,6 @@ def _base_env():
             "SCHEDULER_SYNC_SECONDS": os.getenv("SCHEDULER_SYNC_SECONDS", "5"),
             "SHELL_RUNNER": shell_runner,
             "ENFORCE_RUNTIME_GUARDS": enforce_guards,
-            "ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK": "false",
-            "UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED": "false",
             "RUN_SCHEDULER": "false",
             "COOKIE_SECURE": "false",
             "SKIP_SANDBOX_WARMUP": "true",

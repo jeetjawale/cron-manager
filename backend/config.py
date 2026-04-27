@@ -63,10 +63,6 @@ class Config:
     SSH_KEY_ROOT = os.getenv("SSH_KEY_ROOT", "").strip()
     NORMALIZE_LEGACY_SECRETS_ON_STARTUP = _env_bool("NORMALIZE_LEGACY_SECRETS_ON_STARTUP", True)
     SHELL_RUNNER = os.getenv("SHELL_RUNNER", "docker").lower()
-    ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK = _env_bool("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK", False)
-    UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED = _env_bool(
-        "UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED", False
-    )
     ENFORCE_RUNTIME_GUARDS = _env_bool("ENFORCE_RUNTIME_GUARDS", True)
     DOCKER_SANDBOX_IMAGE = os.getenv("DOCKER_SANDBOX_IMAGE", "busybox:1.36.1")
     DOCKER_SANDBOX_CPUS = os.getenv("DOCKER_SANDBOX_CPUS", "1.0")
@@ -98,8 +94,6 @@ def validate_runtime(process_role="api"):
             errors.append("WORKER_MODE=inline is only allowed when DEBUG=true")
         if Config.SHELL_RUNNER != "docker":
             errors.append("SHELL_RUNNER=docker is required when DEBUG=false")
-        if Config.ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK:
-            errors.append("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=true is only allowed when DEBUG=true")
         if not Config.COOKIE_SECURE and not _is_local_origin(Config.FRONTEND_URL):
             errors.append("COOKIE_SECURE=true is required when DEBUG=false")
         if Config.JWT_SECRET_KEY == "example-jwt-secret-do-not-use-in-production":
@@ -108,11 +102,6 @@ def validate_runtime(process_role="api"):
             errors.append("JWT_SECRET_KEY must be at least 32 characters long")
         if not Config.FIELD_ENCRYPT_KEY:
             errors.append("FIELD_ENCRYPT_KEY is required when DEBUG=false")
-    if Config.ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK and not Config.UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED:
-        errors.append(
-            "UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED=true is required when "
-            "ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK=true"
-        )
 
     if errors and Config.ENFORCE_RUNTIME_GUARDS:
         raise RuntimeError("Invalid runtime configuration:\n- " + "\n- ".join(errors))
@@ -134,12 +123,6 @@ def iter_runtime_warnings(process_role="api") -> Iterable[str]:
         yield (
             f"{process_role} is configured for local shell execution. "
             "Shell jobs run directly on the host and should be treated as fully privileged."
-        )
-
-    if Config.ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK:
-        yield (
-            "Unsafe local shell fallback is enabled. Docker execution failures may downgrade to direct "
-            "host shell execution in DEBUG mode."
         )
 
     if Config.SKIP_SANDBOX_WARMUP:

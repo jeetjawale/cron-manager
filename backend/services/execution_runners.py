@@ -527,28 +527,6 @@ def run_shell(job, triggered_by, queue_id=None, persist_result=True):
         )
     except Exception as exc:
         log.exception("Shell execution failed for job %s", job_id)
-        if (
-            Config.DEBUG
-            and Config.SHELL_RUNNER == "docker"
-            and Config.ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK
-        ):
-            emit_log(
-                job_id,
-                {
-                    "type": "stderr",
-                    "data": (
-                        "⚠ Docker sandbox unavailable, falling back to unsafe local shell execution\n"
-                        f"{exc}\n"
-                    ),
-                },
-            )
-            return _run_shell_locally(
-                job,
-                triggered_by,
-                queue_id=queue_id,
-                persist_result=persist_result,
-            )
-
         result = {
             "job_id": job_id,
             "started_at": started_at,

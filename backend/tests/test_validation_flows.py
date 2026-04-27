@@ -110,33 +110,12 @@ def test_require_field_encryption_rejects_secret_values_without_key(monkeypatch)
     require_field_encryption("ssh_password", "")
 
 
-def test_unsafe_local_shell_fallback_requires_explicit_acknowledgement(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://example")
-    monkeypatch.setenv("DEBUG", "true")
-    monkeypatch.setenv("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK", "true")
-    monkeypatch.delenv("UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED", raising=False)
-
-    reloaded = importlib.reload(config_module)
-    try:
-        try:
-            reloaded.validate_runtime("api")
-        except RuntimeError as exc:
-            assert "UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED" in str(exc)
-        else:
-            raise AssertionError("expected RuntimeError")
-    finally:
-        importlib.reload(config_module)
-
-
 def test_iter_runtime_warnings_describes_shell_trust_model(monkeypatch):
     monkeypatch.setenv("SHELL_RUNNER", "docker")
-    monkeypatch.setenv("ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK", "true")
-    monkeypatch.setenv("UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED", "true")
 
     reloaded = importlib.reload(config_module)
     try:
         warnings = list(reloaded.iter_runtime_warnings("worker"))
         assert any("Docker-backed shell execution" in item for item in warnings)
-        assert any("Unsafe local shell fallback is enabled" in item for item in warnings)
     finally:
         importlib.reload(config_module)
