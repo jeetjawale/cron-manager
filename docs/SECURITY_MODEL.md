@@ -56,15 +56,16 @@ Use it only when you are explicitly debugging local development behavior and you
 - Use `SHELL_RUNNER=docker`.
 - Set strong unique `JWT_SECRET_KEY` and `FIELD_ENCRYPT_KEY` values.
 - Put the app behind HTTPS and set `COOKIE_SECURE=true`.
-- Restrict access to the Docker daemon as tightly as possible.
-- Prefer a dedicated runner host or runner service over sharing the main application host with broad Docker access.
+- Mount `/var/run/docker.sock` ONLY on the runner service.
+- Do NOT mount Docker socket on API, worker, or scheduler containers.
+- Prefer deploying the runner on a separate host from the API for defense in depth.
 - Assume anyone who can submit shell jobs is requesting privileged automation.
 
 ## Current Design Limits
 
 - Docker-backed execution still relies on a high-trust daemon boundary.
 - The production smoke check validates startup/runtime shape, not full end-to-end execution under hardened topology.
-- There is not yet a dedicated isolated runner service.
+- The runner service is the only process that requires Docker socket access.
 
 Operational deployment guidance lives in [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 

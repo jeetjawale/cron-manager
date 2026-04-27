@@ -33,12 +33,10 @@ services:
       ALLOW_UNSAFE_LOCAL_SHELL_FALLBACK: "false"
       UNSAFE_LOCAL_SHELL_FALLBACK_ACKNOWLEDGED: "false"
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set — generate with: python -c "import secrets; print(secrets.token_hex(32))"}
-      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set — generate with: python -c "import secrets; print(secrets.token_hex(32))"}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
+      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
     ports:
       - "5000:5000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "app.py"]
 
   worker:
@@ -58,8 +56,6 @@ services:
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "scripts/run_worker.py"]
 
   scheduler:
@@ -80,14 +76,14 @@ services:
       COOKIE_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     command: ["python", "scripts/run_scheduler.py"]
 
+  # Runner is the ONLY service with Docker socket access for sandboxed shell execution
+  # API, worker, and scheduler have NO Docker socket access (SEC-001 fix)
   runner:
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: backend/Dockerfile.runner
     depends_on:
       postgres:
         condition: service_healthy

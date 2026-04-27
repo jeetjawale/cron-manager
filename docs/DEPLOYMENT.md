@@ -82,7 +82,9 @@ Before using it beyond local evaluation:
 2. Put the stack behind HTTPS.
 3. Change `COOKIE_SECURE` to `true`.
 4. Review Docker socket exposure carefully.
-5. Treat the host as high trust if `/var/run/docker.sock` is mounted.
+5. The Docker socket is mounted ONLY on the runner service for shell job execution.
+6. API, worker, and scheduler do NOT have Docker socket access.
+7. Treat the runner host as high trust since it can execute arbitrary shell commands.
 
 Suggested boot sequence:
 
@@ -257,15 +259,23 @@ Until a first-class key-rotation workflow exists, the safest posture is to treat
 
 Shell execution is the largest operational risk in the system.
 
-Minimum guidance:
+**Docker Socket Isolation (SEC-001 fix):**
 
-- Do not mount `/var/run/docker.sock` into low-trust shared hosts casually.
-- Prefer a dedicated host or isolated runner environment for shell jobs.
-- Restrict who can create or edit shell jobs.
-- Treat the worker and any process with Docker access as privileged.
-- Document internally that shell jobs may affect systems outside CronManager.
+The docker-compose.yml mounts `/var/run/docker.sock` ONLY on the runner service. The API, worker, and scheduler services do NOT have Docker socket access. This limits the attack surface:
 
-The current Docker sandbox lowers per-job exposure, but it does not eliminate host-level risk from Docker daemon access.
+- **API** - No Docker access; handles HTTP requests, auth, job scheduling
+- **Worker** - No Docker access; orchestrates job execution via database queue
+- **Scheduler** - No Docker access; manages APScheduler triggers
+- **Runner** - Has Docker socket; executes shell jobs in sandboxed containers
+
+**Deployment guidance:**
+
+- Deploy the runner on a separate host from the API for defense in depth
+- Restrict who can create or edit shell jobs
+- Treat the runner as privileged infrastructure
+- Document internally that shell jobs may affect systems outside CronManager
+
+The Docker sandbox lowers per-job exposure (drops capabilities, no network, resource limits), but the runner host still requires careful access control.
 
 ## Operational Checklist
 
