@@ -83,6 +83,8 @@ def validate_runtime(process_role="api"):
         errors.append("SHELL_RUNNER must be 'docker' or 'local'")
     if process_role not in {"api", "worker", "scheduler", "runner"}:
         errors.append("process_role must be api, worker, scheduler, or runner")
+    if not Config.FIELD_ENCRYPT_KEY:
+        errors.append("FIELD_ENCRYPT_KEY is required")
 
     if not Config.DEBUG:
         if process_role == "api" and Config.RUN_SCHEDULER:
@@ -100,8 +102,6 @@ def validate_runtime(process_role="api"):
             errors.append("JWT_SECRET_KEY must be changed before running with DEBUG=false")
         if len(Config.JWT_SECRET_KEY) < 32:
             errors.append("JWT_SECRET_KEY must be at least 32 characters long")
-        if not Config.FIELD_ENCRYPT_KEY:
-            errors.append("FIELD_ENCRYPT_KEY is required when DEBUG=false")
 
     if errors and Config.ENFORCE_RUNTIME_GUARDS:
         raise RuntimeError("Invalid runtime configuration:\n- " + "\n- ".join(errors))

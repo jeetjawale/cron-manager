@@ -37,6 +37,21 @@ def test_production_api_cannot_embed_scheduler(monkeypatch):
         assert "dedicated scheduler process" in str(exc)
 
 
+def test_field_encrypt_key_enforced_in_debug(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example/test")
+    monkeypatch.setenv("DEBUG", "true")
+    monkeypatch.setenv("FIELD_ENCRYPT_KEY", "")
+    monkeypatch.setenv("ENFORCE_RUNTIME_GUARDS", "true")
+
+    config = _reload_config()
+
+    try:
+        config.validate_runtime("api")
+        assert False, "validate_runtime should require FIELD_ENCRYPT_KEY even in DEBUG mode"
+    except RuntimeError as exc:
+        assert "FIELD_ENCRYPT_KEY is required" in str(exc)
+
+
 def test_worker_mode_external_rejects_sync_job_runs(monkeypatch):
     monkeypatch.setenv("DEBUG", "false")
     monkeypatch.setenv("WORKER_MODE", "external")
