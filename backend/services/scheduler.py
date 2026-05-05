@@ -7,7 +7,9 @@ from models.database import get_connection
 
 from services.audit import record_audit_event
 from services.auth_tokens import prune_blocklisted_tokens
-from services.job_queue import enqueue_job
+from services.job_queue import enqueue_job, check_queue_backlog
+from services.log_service import prune_execution_logs, prune_old_executions
+from services.notifier import notify
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +120,27 @@ def _clear_stale_running_jobs():
         conn.close()
 
 
+def _check_and_alert_backlog():
+    """Check if there is a significant backlog in the execution queue and alert if so."""
+    try:
+        backlog = check_queue_backlog()
+        pending = backlog.get("pending", 0)
+        oldest_seconds = backlog.get("oldest_pending_seconds", 0)
+
+        # Alert if more than 50 jobs are pending or if any job has been pending for > 10 minutes
+        if pending > 50 or oldest_seconds > 600:
+            msg = (
+                f"⚠️ CronManager Backlog Alert\n"
+                f"- Pending jobs: {pending}\n"
+                f"- Oldest job pending for: {oldest_seconds // 60}m {oldest_seconds % 60}s\n"
+                f"Check worker/runner health."
+            )
+            log.warning(msg)
+            notify(msg)
+    except Exception as e:
+        log.error("Failed to check queue backlog: %s", e)
+
+
 def start_scheduler():
     if is_scheduler_running():
         return
@@ -139,6 +162,36 @@ def start_scheduler():
         trigger=CronTrigger(hour="*", minute="*/30"),  # every 30 minutes
         id="__cm_blocklist_prune__",
         name="Prune expired token blocklist",
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
+    # Periodic log pruning (Daily at 3 AM)
+    scheduler.add_job(
+        func=prune_execution_logs,
+        trigger=CronTrigger(hour=3, minute=0),
+        id="__cm_log_prune__",
+        name="Prune old execution logs",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
+    # Periodic execution metadata pruning (Daily at 4 AM)
+    scheduler.add_job(
+        func=prune_old_executions,
+        trigger=CronTrigger(hour=4, minute=0),
+        id="__cm_exec_prune__",
+        name="Prune old execution metadata",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
+    # Periodic backlog alerting (Every 15 minutes)
+    scheduler.add_job(
+        func=_check_and_alert_backlog,
+        trigger=CronTrigger(hour="*", minute="*/15"),
+        id="__cm_backlog_alerting__",
+        name="Check queue backlog and alert",
         replace_existing=True,
         misfire_grace_time=300,
     )

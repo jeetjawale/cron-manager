@@ -1,6 +1,6 @@
 """Shared authentication helpers used across route blueprints."""
 
-from functools import wraps
+from functools import wraps, lru_cache
 
 from flask import g, jsonify, request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
@@ -60,6 +60,7 @@ def _extract_api_key():
     return ""
 
 
+@lru_cache(maxsize=128)
 def get_user_by_username(username):
     conn = get_connection()
     try:
@@ -69,6 +70,7 @@ def get_user_by_username(username):
         conn.close()
 
 
+@lru_cache(maxsize=128)
 def get_user_by_id(user_id):
     conn = get_connection()
     try:
@@ -76,6 +78,12 @@ def get_user_by_id(user_id):
         return dict(user) if user else None
     finally:
         conn.close()
+
+
+def clear_user_cache():
+    """Invalidate all cached user lookups."""
+    get_user_by_username.cache_clear()
+    get_user_by_id.cache_clear()
 
 
 def auth_required(optional=False):
@@ -116,7 +124,12 @@ def auth_required(optional=False):
     return decorator
 
 
+def get_current_user():
+    return getattr(g, "current_user", None)
+
+
 def get_current_user_from_jwt():
+    from flask_jwt_extended import get_jwt_identity
     username = get_jwt_identity()
     return get_user_by_username(username)
 

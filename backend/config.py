@@ -70,6 +70,7 @@ class Config:
     DOCKER_SANDBOX_PIDS_LIMIT = int(os.getenv("DOCKER_SANDBOX_PIDS_LIMIT", "128"))
     DOCKER_SANDBOX_TMPFS_SIZE = os.getenv("DOCKER_SANDBOX_TMPFS_SIZE", "64m")
     SKIP_SANDBOX_WARMUP = _env_bool("SKIP_SANDBOX_WARMUP", False)
+    LOG_RETENTION_DAYS = int(os.getenv("LOG_RETENTION_DAYS", "30"))
 
 
 def validate_runtime(process_role="api"):

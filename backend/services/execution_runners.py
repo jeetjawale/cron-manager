@@ -64,7 +64,19 @@ def _expand_env_references(command, env):
             if match:
                 token = match.group(1)
                 key = token[1:-1] if token.startswith("{") and token.endswith("}") else token
-                result.append(str(env.get(key, "")))
+                val = str(env.get(key, ""))
+                if in_double:
+                    # Inside double quotes: escape backslashes and double quotes
+                    # to ensure they are treated as literals by shlex.split.
+                    safe_val = val.replace("\\", "\\\\").replace('"', '\\"')
+                    result.append(safe_val)
+                else:
+                    # Unquoted: perform word splitting and quote each part to
+                    # prevent shell injection or accidental quote interpretation.
+                    parts = val.split()
+                    if parts:
+                        quoted_parts = [shlex.quote(p) for p in parts]
+                        result.append(" ".join(quoted_parts))
                 i = match.end()
                 continue
         result.append(ch)

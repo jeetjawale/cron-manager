@@ -1,9 +1,12 @@
 import socket
 import threading
 import time
+import logging
 
 from config import Config
 from models.database import get_connection
+
+log = logging.getLogger(__name__)
 
 
 def kick_worker_once():
@@ -269,15 +272,70 @@ def is_cancel_requested(queue_id):
         conn.close()
 
 
+def check_queue_backlog():
+    """Get metrics about current queue backlog."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) FILTER (WHERE status = 'pending') AS pending,
+                EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at) FILTER (WHERE status = 'pending'))) AS oldest_pending_seconds
+            FROM execution_queue
+            WHERE status = 'pending'
+            """
+        ).fetchone()
+        return {
+            "pending": row["pending"] or 0,
+            "oldest_pending_seconds": int(row["oldest_pending_seconds"] or 0),
+        }
+    finally:
+        conn.close()
+
+
 def run_worker_loop(run_once=False, poll_seconds=1.0, handler=None):
-    while True:
+    if run_once:
         item = claim_next_queue_item()
-        if not item:
-            if run_once:
-                return
-            time.sleep(poll_seconds)
-            continue
-        if handler:
+        if item and handler:
             handler(item)
-        if run_once:
-            return
+        return
+
+    # For continuous loop, use LISTEN if possible
+    conn = get_connection()
+    try:
+        conn.set_isolation_level(0) # Autocommit mode for LISTEN
+        cur = conn.cursor()
+        cur.execute("LISTEN execution_queue_new_item")
+        log.info("Worker listening for PostgreSQL notifications on 'execution_queue_new_item'")
+        
+        import select
+        
+        while True:
+            # First try to claim any existing items (drain the queue)
+            item = claim_next_queue_item()
+            if item:
+                if handler:
+                    handler(item)
+                continue
+            
+            # If no items, wait for notification or timeout
+            if select.select([conn], [], [], poll_seconds) == ([], [], []):
+                # Timeout occurred, just continue and poll once just in case
+                pass
+            else:
+                conn.poll()
+                while conn.notifies:
+                    conn.notifies.pop(0)
+                    # We got a notification, continue loop to claim item
+    except Exception as e:
+        log.error("Worker notification loop failed: %s. Falling back to polling.", e)
+        # Fallback to simple polling if LISTEN fails
+        while True:
+            item = claim_next_queue_item()
+            if not item:
+                time.sleep(poll_seconds)
+                continue
+            if handler:
+                handler(item)
+    finally:
+        conn.close()

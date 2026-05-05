@@ -16,6 +16,7 @@ from services.audit import record_audit_event
 from services.auth_helpers import (
     ROLE_PERMISSIONS,
     auth_required,
+    clear_user_cache,
     get_current_user_from_jwt,
     get_request_user,
     get_user_by_username,
@@ -91,6 +92,7 @@ def _record_attempt(ip):
     )
     conn.commit()
     conn.close()
+    clear_user_cache()
 
 
 def _clear_attempts(ip):
@@ -98,6 +100,7 @@ def _clear_attempts(ip):
     conn.execute("DELETE FROM login_attempts WHERE ip=?", (ip,))
     conn.commit()
     conn.close()
+    clear_user_cache()
 
 
 def hash_password(password):
@@ -443,6 +446,7 @@ def update_notification_settings():
     )
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.notification_settings_updated",
         "user",
@@ -495,6 +499,7 @@ def update_role(uid):
     conn.execute("UPDATE users SET role=? WHERE id=?", (new_role, uid))
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.role_updated",
         "user",
@@ -543,6 +548,7 @@ def delete_user(uid):
     conn.execute("DELETE FROM users WHERE id=?", (uid,))
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.deleted",
         "user",
@@ -576,6 +582,7 @@ def complete_onboarding():
     conn.execute("UPDATE users SET onboarded=1 WHERE id=?", (user["id"],))
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.onboarding_completed",
         "user",
@@ -630,6 +637,7 @@ def reset_onboarding(uid):
     conn.execute("UPDATE users SET onboarded=0 WHERE id=?", (uid,))
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.onboarding_reset",
         "user",
@@ -804,6 +812,7 @@ def revoke_session(session_id):
     )
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "session.revoked",
         "session",
@@ -846,6 +855,7 @@ def change_password():
         )
     conn.commit()
     conn.close()
+    clear_user_cache()
     record_audit_event(
         "user.password_changed",
         "user",
@@ -1058,6 +1068,7 @@ def confirm_password_reset():
     )
     conn.commit()
     conn.close()
+    clear_user_cache()
 
     # BUG-003: Clear login attempts for this IP
     _clear_attempts(ip)

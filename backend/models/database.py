@@ -8,9 +8,9 @@ from config import Config
 log = logging.getLogger(__name__)
 
 try:
-    from psycopg2.pool import SimpleConnectionPool
+    from psycopg2.pool import ThreadedConnectionPool as ConnectionPool
 except Exception:  # pragma: no cover - dependency failure is surfaced at runtime
-    SimpleConnectionPool = None
+    ConnectionPool = None
 
 
 _POSTGRES_POOL = None
@@ -138,11 +138,11 @@ def _get_postgres_pool():
     if _POSTGRES_POOL is None:
         if not Config.DATABASE_URL:
             raise RuntimeError("DATABASE_URL must be set. SQLite is no longer supported.")
-        if SimpleConnectionPool is None:
+        if ConnectionPool is None:
             raise RuntimeError(
                 "psycopg2 is required for PostgreSQL support. Install backend requirements."
             )
-        _POSTGRES_POOL = SimpleConnectionPool(
+        _POSTGRES_POOL = ConnectionPool(
             Config.DB_POOL_MIN,
             Config.DB_POOL_MAX,
             Config.DATABASE_URL,
