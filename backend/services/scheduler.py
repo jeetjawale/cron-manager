@@ -7,7 +7,7 @@ from models.database import get_connection
 
 from services.audit import record_audit_event
 from services.auth_tokens import prune_blocklisted_tokens
-from services.job_queue import enqueue_job, check_queue_backlog
+from services.job_queue import check_queue_backlog, enqueue_job
 from services.log_service import prune_execution_logs, prune_old_executions
 from services.notifier import notify
 

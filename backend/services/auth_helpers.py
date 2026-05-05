@@ -1,6 +1,6 @@
 """Shared authentication helpers used across route blueprints."""
 
-from functools import wraps, lru_cache
+from functools import lru_cache, wraps
 
 from flask import g, jsonify, request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request

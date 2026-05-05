@@ -1,4 +1,5 @@
 import logging
+
 from config import Config
 from models.database import get_connection
 

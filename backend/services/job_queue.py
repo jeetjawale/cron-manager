@@ -1,7 +1,7 @@
+import logging
 import socket
 import threading
 import time
-import logging
 
 from config import Config
 from models.database import get_connection
