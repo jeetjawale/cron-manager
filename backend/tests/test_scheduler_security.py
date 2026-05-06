@@ -3,10 +3,11 @@ import json
 import sys
 from pathlib import Path
 
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
 import routes.jobs as jobs_module
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import services.scheduler as scheduler
 
 
@@ -30,6 +31,8 @@ def test_start_scheduler_registers_blocklist_prune_job(monkeypatch):
     fake_scheduler = FakeScheduler()
     monkeypatch.setattr(scheduler, "scheduler", fake_scheduler)
     monkeypatch.setattr(scheduler, "sync_jobs", lambda: None)
+    # Bypass leader election thread for synchronous testing
+    monkeypatch.setattr(scheduler, "start_scheduler", scheduler._start_scheduler_internal)
 
     scheduler.start_scheduler()
 
@@ -48,6 +51,8 @@ def test_start_scheduler_registers_stale_job_cleanup(monkeypatch):
     fake_scheduler = FakeScheduler()
     monkeypatch.setattr(scheduler, "scheduler", fake_scheduler)
     monkeypatch.setattr(scheduler, "sync_jobs", lambda: None)
+    # Bypass leader election thread for synchronous testing
+    monkeypatch.setattr(scheduler, "start_scheduler", scheduler._start_scheduler_internal)
 
     scheduler.start_scheduler()
 
@@ -65,6 +70,8 @@ def test_start_scheduler_idempotent(monkeypatch):
     fake_scheduler = FakeScheduler()
     monkeypatch.setattr(scheduler, "scheduler", fake_scheduler)
     monkeypatch.setattr(scheduler, "sync_jobs", lambda: None)
+    # Bypass leader election thread for synchronous testing
+    monkeypatch.setattr(scheduler, "start_scheduler", scheduler._start_scheduler_internal)
 
     scheduler.start_scheduler()
     scheduler.start_scheduler()
@@ -80,6 +87,8 @@ def test_scheduler_start_sets_running_flag(monkeypatch):
     monkeypatch.setattr(scheduler, "sync_jobs", lambda: None)
 
     assert fake_scheduler.running is False
+    # Bypass leader election thread for synchronous testing
+    monkeypatch.setattr(scheduler, "start_scheduler", scheduler._start_scheduler_internal)
     scheduler.start_scheduler()
     assert fake_scheduler.running is True
 

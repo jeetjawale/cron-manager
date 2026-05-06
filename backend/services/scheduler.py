@@ -289,6 +289,12 @@ def start_scheduler():
     _leader_thread.start()
 
 
+def stop_scheduler():
+    """Stop the leader election loop and the scheduler."""
+    _stop_leader_thread.set()
+    stop_scheduler_internal()
+
+
 def stop_scheduler_internal():
     if is_scheduler_running():
         scheduler.shutdown()
