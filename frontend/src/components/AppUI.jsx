@@ -1,6 +1,136 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
+export function Button({
+  children,
+  variant = "primary",
+  size = "md",
+  className = "",
+  loading = false,
+  icon,
+  ...props
+}) {
+  const variants = {
+    primary: "btn-p",
+    secondary: "btn-g",
+    ghost: "btn-ico",
+    danger: "btn-g",
+  };
+
+  const sizes = {
+    sm: { padding: "4px 8px", fontSize: "11px" },
+    md: { padding: "7px 15px", fontSize: "13.5px" },
+    lg: { padding: "10px 20px", fontSize: "15px" },
+  };
+
+  const dangerStyle =
+    variant === "danger" ? { color: "var(--red)", borderColor: "rgba(240,107,107,.2)" } : {};
+
+  return (
+    <button
+      className={`btn ${variants[variant]} ${className}`}
+      disabled={loading || props.disabled}
+      style={{ ...sizes[size], ...dangerStyle, ...props.style }}
+      {...props}
+    >
+      {loading ? (
+        <svg
+          width={13}
+          height={13}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          style={{ animation: "spin .7s linear infinite" }}
+        >
+          <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+        </svg>
+      ) : (
+        icon
+      )}
+      {children}
+    </button>
+  );
+}
+
+export function Input({ label, error, ...props }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 5, width: "100%" }}>
+      {label && <label className="lbl">{label}</label>}
+      <input className="inp" {...props} />
+      {error && <p style={{ fontSize: 11, color: "var(--red)", marginTop: 2 }}>{error}</p>}
+    </div>
+  );
+}
+
+export function Badge({ children, variant = "gray", className = "" }) {
+  const variants = {
+    accent: "b-accent",
+    green: "b-green",
+    red: "b-red",
+    amber: "b-amber",
+    gray: "b-gray",
+  };
+
+  return <span className={`badge ${variants[variant]} ${className}`}>{children}</span>;
+}
+
+export function Toast({ message, type = "success", onClose }) {
+  useEffect(() => {
+    const timer = setTimeout(onClose, 3000);
+    return () => clearTimeout(timer);
+  }, [onClose]);
+
+  const icons = {
+    success: "✓",
+    error: "✕",
+    info: "ℹ",
+  };
+
+  const colors = {
+    success: "var(--green)",
+    error: "var(--red)",
+    info: "var(--accent)",
+  };
+
+  return (
+    <div
+      className="a-pop"
+      style={{
+        position: "fixed",
+        bottom: 24,
+        right: 24,
+        zIndex: 1000,
+        background: "var(--surface)",
+        border: `1px solid var(--border-hi)`,
+        borderLeft: `3px solid ${colors[type]}`,
+        borderRadius: "var(--r-md)",
+        padding: "12px 16px",
+        boxShadow: "0 12px 32px rgba(0,0,0,.4)",
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        minWidth: 200,
+      }}
+    >
+      <span style={{ color: colors[type], fontWeight: "bold" }}>{icons[type]}</span>
+      <span style={{ fontSize: 13.5, color: "var(--t1)" }}>{message}</span>
+      <button
+        onClick={onClose}
+        style={{
+          background: "none",
+          border: "none",
+          color: "var(--t3)",
+          cursor: "pointer",
+          marginLeft: "auto",
+        }}
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
+
 export function EmptyState({ title, description, action, icon = "•" }) {
   return (
     <div
@@ -181,7 +311,14 @@ export function ModalShell({
           </div>
           {showCloseButton ? (
             <button className="btn-ico" onClick={close}>
-              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg
+                width={13}
+                height={13}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
             </button>

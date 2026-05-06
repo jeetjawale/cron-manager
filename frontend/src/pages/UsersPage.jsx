@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
-import { createInvite, deleteUser, getInvites, getUsers, issueUserPasswordReset, revokeInvite, updateUserRole } from "../api";
+import {
+  createInvite,
+  deleteUser,
+  getInvites,
+  getUsers,
+  issueUserPasswordReset,
+  revokeInvite,
+  updateUserRole,
+} from "../api";
 import { useAuth } from "../context/useAuth";
 import { formatLocalDate, formatLocalDateTime } from "../lib/time";
+import { useToast } from "../context/ToastContext";
+import { Badge, Button, Input } from "../components/AppUI";
 
 const ROLES = ["admin", "manager", "user"];
 
@@ -45,17 +55,12 @@ const PERMS = {
     "Pipelines",
     "Webhooks",
   ],
-  user: [
-    "View own jobs",
-    "Create/edit jobs",
-    "Delete own jobs",
-    "Pipelines",
-    "Webhooks",
-  ],
+  user: ["View own jobs", "Create/edit jobs", "Delete own jobs", "Pipelines", "Webhooks"],
 };
 
 export default function UsersPage() {
   const { user: me, can } = useAuth();
+  const showToast = useToast();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -72,13 +77,14 @@ export default function UsersPage() {
       setInvites(invitesRes.data);
       setError("");
     } catch (e) {
-      setError(
-        "Failed to load users: " + (e.response?.data?.error || e.message),
-      );
+      const msg = "Failed to load users: " + (e.response?.data?.error || e.message);
+      setError(msg);
+      showToast(msg, "error");
     } finally {
       setLoading(false);
     }
   };
+
   useEffect(() => {
     load();
   }, []);
@@ -113,26 +119,31 @@ export default function UsersPage() {
     setUpdating((u) => ({ ...u, [uid]: true }));
     try {
       await updateUserRole(uid, newRole);
-      setUsers((us) =>
-        us.map((u) => (u.id === uid ? { ...u, role: newRole } : u)),
-      );
+      showToast(`User role updated to ${newRole}`);
+      setUsers((us) => us.map((u) => (u.id === uid ? { ...u, role: newRole } : u)));
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
     }
     setUpdating((u) => ({ ...u, [uid]: false }));
   };
 
   const handleDelete = async (uid, username) => {
     if (username === me) {
-      alert("Can't delete yourself");
+      showToast("Can't delete yourself", "error");
       return;
     }
-    if (!confirm(`Delete user "${username}"? Their jobs, pipelines, and nodes will transfer to you.`)) return;
+    if (
+      !confirm(
+        `Delete user "${username}"? Their jobs, pipelines, and nodes will transfer to you.`,
+      )
+    )
+      return;
     try {
       await deleteUser(uid);
+      showToast(`User "${username}" deleted`);
       load();
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
     }
   };
 
@@ -148,30 +159,33 @@ export default function UsersPage() {
     try {
       const r = await createInvite(inviteForm);
       setInviteToken(r.data.token);
+      showToast("Invite created successfully");
       load();
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
     }
   };
 
   const handleInviteRevoke = async (id) => {
     try {
       await revokeInvite(id);
+      showToast("Invite revoked");
       load();
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
     }
   };
 
   const handlePasswordReset = async (uid, username) => {
     try {
       const r = await issueUserPasswordReset(uid);
-      const token = r.data.reset_token ? `\n\nReset token:\n${r.data.reset_token}` : "";
-      alert(
-        `Password reset issued for ${username}.\nDelivery: ${r.data.delivery || "manual"}${token}`,
-      );
+      const tokenMsg = r.data.reset_token ? ` Reset token generated.` : "";
+      showToast(`Password reset issued for ${username}.${tokenMsg}`);
+      if (r.data.reset_token) {
+        setInviteToken(r.data.reset_token); // Reuse invite token box for display
+      }
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
     }
   };
 
@@ -198,8 +212,8 @@ export default function UsersPage() {
           <div>
             <h1 className="page-title">Users</h1>
             <p className="page-subtitle">
-              {users.length} members across the workspace. Manage roles, team invites,
-              and the permission model from one place.
+              {users.length} members across the workspace. Manage roles, team invites, and the
+              permission model from one place.
             </p>
           </div>
         </div>
@@ -211,7 +225,9 @@ export default function UsersPage() {
           return (
             <div key={r} className="metric-card">
               <div className="metric-kicker">{m.label}</div>
-              <div className="metric-value" style={{ color: m.color }}>{counts[r] || 0}</div>
+              <div className="metric-value" style={{ color: m.color }}>
+                {counts[r] || 0}
+              </div>
               <div className="metric-meta">{m.desc}</div>
             </div>
           );
@@ -219,9 +235,7 @@ export default function UsersPage() {
       </div>
 
       {/* Permission matrix */}
-      <div
-        className="card section-card a-up d1"
-      >
+      <div className="card section-card a-up d1">
         <div className="section-header">
           <p className="section-title">Role Permissions</p>
         </div>
@@ -252,11 +266,7 @@ export default function UsersPage() {
                       background: m.color,
                     }}
                   />
-                  <span
-                    style={{ fontSize: 12.5, fontWeight: 600, color: m.color }}
-                  >
-                    {m.label}
-                  </span>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, color: m.color }}>{m.label}</span>
                 </div>
                 {PERMS[r].map((p) => (
                   <div
@@ -291,43 +301,96 @@ export default function UsersPage() {
 
       <div className="card section-card a-up d2">
         <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Team Invites</h3>
-        <div style={{ display: "grid", gridTemplateColumns: "1.2fr .8fr .8fr auto", gap: 8, alignItems: "end", marginBottom: 12 }}>
-          <div>
-            <label className="lbl">Email / note</label>
-            <input className="inp" value={inviteForm.email} onChange={(e) => setInviteForm((f) => ({ ...f, email: e.target.value }))} placeholder="optional label" />
-          </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1.2fr .8fr .8fr auto",
+            gap: 8,
+            alignItems: "end",
+            marginBottom: 12,
+          }}
+        >
+          <Input
+            label="Email / note"
+            value={inviteForm.email}
+            onChange={(e) => setInviteForm((f) => ({ ...f, email: e.target.value }))}
+            placeholder="optional label"
+          />
           <div>
             <label className="lbl">Role</label>
-            <select className="inp" value={inviteForm.role} onChange={(e) => setInviteForm((f) => ({ ...f, role: e.target.value }))}>
+            <select
+              className="inp"
+              value={inviteForm.role}
+              onChange={(e) => setInviteForm((f) => ({ ...f, role: e.target.value }))}
+            >
               {ROLES.map((r) => (
-                <option key={r} value={r}>{ROLE_META[r].label}</option>
+                <option key={r} value={r}>
+                  {ROLE_META[r].label}
+                </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="lbl">Expires (h)</label>
-            <input className="inp" type="number" min="1" value={inviteForm.expires_hours} onChange={(e) => setInviteForm((f) => ({ ...f, expires_hours: Number(e.target.value || 72) }))} />
-          </div>
-          <button className="btn btn-p" onClick={handleInviteCreate}>Create Invite</button>
+          <Input
+            label="Expires (h)"
+            type="number"
+            min="1"
+            value={inviteForm.expires_hours}
+            onChange={(e) =>
+              setInviteForm((f) => ({ ...f, expires_hours: Number(e.target.value || 72) }))
+            }
+          />
+          <Button variant="primary" onClick={handleInviteCreate}>
+            Create Invite
+          </Button>
         </div>
         {inviteToken && (
-          <div style={{ padding: "9px 12px", borderRadius: "var(--r-md)", background: "var(--elevated)", marginBottom: 12 }}>
-            <div style={{ fontSize: 11, color: "var(--t3)", marginBottom: 4 }}>Copy this invite token now</div>
-            <div style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 11.5, color: "var(--accent-lt)", wordBreak: "break-all" }}>{inviteToken}</div>
+          <div
+            style={{
+              padding: "9px 12px",
+              borderRadius: "var(--r-md)",
+              background: "var(--elevated)",
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ fontSize: 11, color: "var(--t3)", marginBottom: 4 }}>
+              Copy this token now
+            </div>
+            <div
+              style={{
+                fontFamily: "'JetBrains Mono',monospace",
+                fontSize: 11.5,
+                color: "var(--accent-lt)",
+                wordBreak: "break-all",
+              }}
+            >
+              {inviteToken}
+            </div>
           </div>
         )}
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {invites.length === 0 && <p style={{ fontSize: 12.5, color: "var(--t3)" }}>No active invites</p>}
           {invites.map((invite) => (
-            <div key={invite.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 10px", borderRadius: "var(--r-md)", background: "var(--elevated)" }}>
-              <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 10, background: ROLE_META[invite.role]?.bg || "var(--elevated)", color: ROLE_META[invite.role]?.color || "var(--t2)", fontWeight: 600 }}>
+            <div
+              key={invite.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "9px 10px",
+                borderRadius: "var(--r-md)",
+                background: "var(--elevated)",
+              }}
+            >
+              <Badge variant={ROLE_META[invite.role]?.label.toLowerCase() === "admin" ? "accent" : ROLE_META[invite.role]?.label.toLowerCase() === "manager" ? "amber" : "green"}>
                 {invite.role}
+              </Badge>
+              <span style={{ fontSize: 12.5, color: "var(--t2)" }}>
+                {invite.email || invite.note || "Unlabeled invite"}
               </span>
-              <span style={{ fontSize: 12.5, color: "var(--t2)" }}>{invite.email || invite.note || "Unlabeled invite"}</span>
               <span style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--t3)" }}>
                 expires {formatLocalDateTime(invite.expires_at)}
               </span>
-              <button className="btn-ico" onClick={() => handleInviteRevoke(invite.id)} title="Revoke invite">✕</button>
+              <Button variant="ghost" onClick={() => handleInviteRevoke(invite.id)} title="Revoke invite" icon={<span>✕</span>} />
             </div>
           ))}
         </div>
@@ -391,22 +454,11 @@ export default function UsersPage() {
                       marginBottom: 2,
                     }}
                   >
-                    <span style={{ fontWeight: 500, fontSize: 13.5 }}>
-                      {u.username}
-                    </span>
+                    <span style={{ fontWeight: 500, fontSize: 13.5 }}>{u.username}</span>
                     {isMe && <span className="badge b-gray">you</span>}
-                    <span
-                      style={{
-                        fontSize: 11,
-                        padding: "2px 8px",
-                        borderRadius: 10,
-                        background: m.bg,
-                        color: m.color,
-                        fontWeight: 600,
-                      }}
-                    >
+                    <Badge variant={u.role === "admin" ? "accent" : u.role === "manager" ? "amber" : "green"}>
                       {m.label}
-                    </span>
+                    </Badge>
                   </div>
                   <div style={{ fontSize: 11.5, color: "var(--t3)" }}>
                     Joined{" "}
@@ -420,9 +472,7 @@ export default function UsersPage() {
 
                 {/* Role selector — not for self */}
                 {!isMe && (
-                  <div
-                    style={{ display: "flex", alignItems: "center", gap: 6 }}
-                  >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <select
                       value={u.role}
                       onChange={(e) => handleRoleChange(u.id, e.target.value)}
@@ -467,74 +517,73 @@ export default function UsersPage() {
                 )}
 
                 {/* Expand permissions */}
-                <button
-                  className="btn-ico"
+                <Button
+                  variant="ghost"
                   onClick={() => setSelected(isOpen ? null : u.id)}
                   title="View permissions"
                   style={{ color: isOpen ? "var(--accent)" : "var(--t3)" }}
-                >
-                  <svg
-                    width={13}
-                    height={13}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    style={{
-                      transform: isOpen ? "rotate(180deg)" : "none",
-                      transition: "transform .2s",
-                    }}
-                  >
-                    <polyline points="6,9 12,15 18,9" />
-                  </svg>
-                </button>
+                  icon={
+                    <svg
+                      width={13}
+                      height={13}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      style={{
+                        transform: isOpen ? "rotate(180deg)" : "none",
+                        transition: "transform .2s",
+                      }}
+                    >
+                      <polyline points="6,9 12,15 18,9" />
+                    </svg>
+                  }
+                />
+
+                {/* Password reset */}
+                {!isMe && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => handlePasswordReset(u.id, u.username)}
+                    title="Issue password reset"
+                    icon={
+                      <svg
+                        width={13}
+                        height={13}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                      >
+                        <path d="M12 3a5 5 0 0 0-5 5v2" />
+                        <path d="M8 11h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z" />
+                        <path d="M12 15v2" />
+                      </svg>
+                    }
+                  />
+                )}
 
                 {/* Delete */}
                 {!isMe && (
-                  <button
-                    className="btn-ico"
-                    onClick={() => handlePasswordReset(u.id, u.username)}
-                    title="Issue password reset"
-                  >
-                    <svg
-                      width={13}
-                      height={13}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                    >
-                      <path d="M12 3a5 5 0 0 0-5 5v2" />
-                      <path d="M8 11h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z" />
-                      <path d="M12 15v2" />
-                    </svg>
-                  </button>
-                )}
-
-                {!isMe && (
-                  <button
-                    className="btn-ico"
+                  <Button
+                    variant="ghost"
                     onClick={() => handleDelete(u.id, u.username)}
                     title="Delete user"
-                    onMouseOver={(e) =>
-                      (e.currentTarget.style.color = "var(--red)")
+                    className="btn-danger-hover"
+                    icon={
+                      <svg
+                        width={13}
+                        height={13}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                      >
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2" />
+                      </svg>
                     }
-                    onMouseOut={(e) =>
-                      (e.currentTarget.style.color = "var(--t3)")
-                    }
-                  >
-                    <svg
-                      width={13}
-                      height={13}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                    >
-                      <polyline points="3 6 5 6 21 6" />
-                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4h6v2" />
-                    </svg>
-                  </button>
+                  />
                 )}
               </div>
 
@@ -562,18 +611,9 @@ export default function UsersPage() {
                   </p>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     {PERMS[u.role]?.map((p) => (
-                      <span
-                        key={p}
-                        style={{
-                          fontSize: 11.5,
-                          padding: "3px 9px",
-                          borderRadius: 6,
-                          background: m.bg,
-                          color: m.color,
-                        }}
-                      >
+                      <Badge key={p} variant={u.role === "admin" ? "accent" : u.role === "manager" ? "amber" : "green"}>
                         {p}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 </div>
@@ -585,9 +625,7 @@ export default function UsersPage() {
 
       {/* Info box */}
       <div className="card" style={{ padding: "16px 18px", marginTop: 16 }}>
-        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
-          Access model
-        </h3>
+        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Access model</h3>
         <div style={{ fontSize: 12.5, color: "var(--t3)", lineHeight: 1.8 }}>
           <p>· Initial admin setup now requires an explicit bootstrap token</p>
           <p>· Elevated access should be granted by invite or role change</p>

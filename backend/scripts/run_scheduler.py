@@ -27,27 +27,7 @@ if __name__ == "__main__":
     if not Config.SKIP_SANDBOX_WARMUP:
         ensure_docker_sandbox_ready()
     start_scheduler()
-    scheduler.add_job(
-        sync_jobs,
-        "interval",
-        seconds=Config.SCHEDULER_SYNC_SECONDS,
-        id="sync_jobs",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        prune_blocklisted_tokens,
-        "interval",
-        hours=1,
-        id="prune_blocklist",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        prune_refresh_tokens,
-        "interval",
-        hours=1,
-        id="prune_refresh_tokens",
-        replace_existing=True,
-    )
+    
     try:
         import time
 

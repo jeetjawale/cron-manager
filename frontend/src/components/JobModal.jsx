@@ -3,6 +3,7 @@ import { createJob, updateJob, generateCron, checkCommand, getNodes, getSshCrede
 import { ModalShell } from "./AppUI";
 import { BLANK, METHODS } from "./jobModalConfig";
 import SshCredentialModal from "./SshCredentialModal";
+import { useToast } from "../context/ToastContext";
 import {
   Field,
   JobTypeTab,
@@ -21,6 +22,7 @@ function debounce(fn, ms) {
 }
 
 export default function JobModal({ job, jobs, onClose, onSaved }) {
+  const showToast = useToast();
   const [form, setForm] = useState(
     job
       ? {
@@ -105,31 +107,31 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
 
   const save = async () => {
     if (!form.name.trim() || !form.cron_expr.trim()) {
-      alert("Name and cron expression are required");
+      showToast("Name and cron expression are required", "error");
       return;
     }
     if (form.job_type === "shell" && !form.command.trim()) {
-      alert("Command required");
+      showToast("Command required", "error");
       return;
     }
     if (form.job_type === "http" && !form.http_url.trim()) {
-      alert("URL required");
+      showToast("URL required", "error");
       return;
     }
     if (form.job_type === "ssh" && !form.node_id && !form.ssh_host.trim()) {
-      alert("Host or Remote Node required");
+      showToast("Host or Remote Node required", "error");
       return;
     }
     if (form.job_type === "ssh" && !form.node_id && !form.ssh_credential_id && !form.ssh_key_path.trim()) {
-      alert("Select a managed SSH credential or enter an SSH key path");
+      showToast("Select a managed SSH credential or enter an SSH key path", "error");
       return;
     }
     if (form.job_type === "port" && !form.ssh_host.trim()) {
-      alert("Host required");
+      showToast("Host required", "error");
       return;
     }
     if (cmdStatus.blocked) {
-      alert("Fix the blocked command before saving");
+      showToast("Fix the blocked command before saving", "error");
       return;
     }
     setSaving(true);
@@ -140,9 +142,10 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
         enabled: form.enabled ? 1 : 0,
       };
       job ? await updateJob(job.id, p) : await createJob(p);
+      showToast(job ? "Job updated" : "Job created");
       onSaved();
     } catch (e) {
-      alert(e.response?.data?.error || e.message);
+      showToast(e.response?.data?.error || e.message, "error");
       setSaving(false);
     }
   };

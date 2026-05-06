@@ -1,4 +1,7 @@
 import logging
+import threading
+import time
+from contextlib import suppress
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -13,7 +16,12 @@ from services.notifier import notify
 
 log = logging.getLogger(__name__)
 
+# Unique ID for the scheduler leader advisory lock
+_LEADER_LOCK_ID = 40675
+
 scheduler = BackgroundScheduler()
+_leader_thread = None
+_stop_leader_thread = threading.Event()
 
 
 def is_scheduler_running():
@@ -141,7 +149,68 @@ def _check_and_alert_backlog():
         log.error("Failed to check queue backlog: %s", e)
 
 
-def start_scheduler():
+def _acquire_leader_lock(conn):
+    """Attempt to acquire a session-level advisory lock."""
+    try:
+        cur = conn.cursor()
+        # pg_try_advisory_lock returns true if lock was acquired
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (_LEADER_LOCK_ID,))
+        result = cur.fetchone()
+        return result[0] if result else False
+    except Exception as e:
+        log.error("Error acquiring advisory lock: %s", e)
+        return False
+
+
+def _leader_election_loop():
+    """Background loop to acquire and hold the leader lock."""
+    log.info("Starting leader election loop")
+    conn = None
+
+    while not _stop_leader_thread.is_set():
+        if not is_scheduler_running():
+            try:
+                if conn is None:
+                    conn = get_connection()
+                    # Ensure autocommit for session-level locks if it's a raw psycopg2 connection
+                    if hasattr(conn, "conn") and hasattr(conn.conn, "set_isolation_level"):
+                        conn.conn.set_isolation_level(0)
+                    elif hasattr(conn, "set_isolation_level"):
+                        conn.set_isolation_level(0)
+
+                if _acquire_leader_lock(conn):
+                    log.info("Acquired leader lock. Starting scheduler.")
+                    _start_scheduler_internal()
+                else:
+                    log.debug("Leader lock held by another instance. Standing by.")
+            except Exception as e:
+                log.error("Leader election error: %s", e)
+                if conn:
+                    with suppress(Exception):
+                        conn.close()
+                    conn = None
+        else:
+            # We are the leader. Check if connection is still alive.
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT 1")
+            except Exception:
+                log.warning("Leader connection lost. Stopping scheduler.")
+                stop_scheduler_internal()
+                if conn:
+                    with suppress(Exception):
+                        conn.close()
+                    conn = None
+
+        _stop_leader_thread.wait(Config.SCHEDULER_SYNC_SECONDS)
+
+    if conn:
+        with suppress(Exception):
+            conn.close()
+
+
+def _start_scheduler_internal():
+    """The actual scheduler startup logic, called only when leader."""
     if is_scheduler_running():
         return
     scheduler.start()
@@ -196,5 +265,32 @@ def start_scheduler():
         misfire_grace_time=300,
     )
 
+    # Periodic job sync from DB
+    scheduler.add_job(
+        func=sync_jobs,
+        trigger="interval",
+        seconds=Config.SCHEDULER_SYNC_SECONDS,
+        id="__cm_job_sync__",
+        name="Sync jobs from DB",
+        replace_existing=True,
+    )
+
     sync_jobs()
-    log.info("Scheduler started")
+    log.info("Scheduler internal engine started as leader")
+
+
+def start_scheduler():
+    """Start the leader election thread which will start the scheduler when ready."""
+    global _leader_thread
+    if _leader_thread and _leader_thread.is_alive():
+        return
+
+    _stop_leader_thread.clear()
+    _leader_thread = threading.Thread(target=_leader_election_loop, daemon=True)
+    _leader_thread.start()
+
+
+def stop_scheduler_internal():
+    if is_scheduler_running():
+        scheduler.shutdown()
+        log.info("Scheduler engine stopped")
