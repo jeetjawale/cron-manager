@@ -8,10 +8,9 @@ if str(BACKEND_DIR) not in sys.path:
 
 from config import Config, log_runtime_warnings, validate_runtime
 from models.database import init_db
-from services.auth_tokens import prune_blocklisted_tokens, prune_refresh_tokens
 from services.executor import ensure_docker_sandbox_ready, normalize_legacy_env_vars
 from services.process_monitor import start_process_heartbeat
-from services.scheduler import scheduler, start_scheduler, sync_jobs
+from services.scheduler import start_scheduler
 
 if __name__ == "__main__":
     validate_runtime("scheduler")

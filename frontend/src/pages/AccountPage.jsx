@@ -57,7 +57,7 @@ export default function AccountPage() {
       const [keysRes, sessionsRes] = await Promise.all([getApiKeys(), getSessions()]);
       setApiKeys(keysRes.data || []);
       setSessions(sessionsRes.data || []);
-    } catch (e) {
+    } catch {
       showToast("Failed to refresh security settings", "error");
     }
   };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   createInvite,
   deleteUser,
@@ -70,7 +70,7 @@ export default function UsersPage() {
   const [inviteForm, setInviteForm] = useState({ role: "user", expires_hours: 72, email: "" });
   const [inviteToken, setInviteToken] = useState("");
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const [usersRes, invitesRes] = await Promise.all([getUsers(), getInvites()]);
       setUsers(usersRes.data);
@@ -83,11 +83,11 @@ export default function UsersPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
   if (!can("manage_users"))
     return (
