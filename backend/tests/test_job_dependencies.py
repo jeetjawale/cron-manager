@@ -1,10 +1,10 @@
 import os
-import json
-import pytest
 import sys
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
+
+import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 import models.database
 import services.worker as worker_module
 from services.job_queue import enqueue_job
+
 
 def setup_test_env(monkeypatch):
     test_db = os.environ.get("TEST_DATABASE_URL")
