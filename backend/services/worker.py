@@ -31,6 +31,25 @@ def _process_job_item(item):
             mark_queue_cancelled(queue_id)
             return
 
+        # ── Dependency Check ──────────────────────────────────────────────────
+        depends_on = payload.get("depends_on")
+        if depends_on:
+            with get_connection() as conn:
+                parent = conn.execute(
+                    "SELECT name, last_status FROM jobs WHERE id = ?", (depends_on,)
+                ).fetchone()
+            
+            if not parent:
+                mark_queue_failed(queue_id, f"Dependency job {depends_on} not found")
+                return
+            
+            if parent["last_status"] != "success":
+                msg = f"Dependency failed: parent job '{parent['name']}' status is '{parent['last_status']}'"
+                log.info("Queue item %s: %s", queue_id, msg)
+                mark_queue_finished(queue_id, -5, msg)
+                return
+        # ──────────────────────────────────────────────────────────────────────
+
         result = run_job(payload, triggered_by=item["triggered_by"], queue_id=queue_id)
 
         if result["exit_code"] == -4:

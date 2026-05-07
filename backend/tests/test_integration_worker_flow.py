@@ -21,12 +21,14 @@ def setup_test_env(monkeypatch, worker_mode="external"):
         pytest.skip("TEST_DATABASE_URL not set")
     
     os.environ["DATABASE_URL"] = test_db
+    os.environ["FIELD_ENCRYPT_KEY"] = "test-encryption-key-must-be-long-enough-32-chars"
     os.environ["WORKER_MODE"] = worker_mode
     os.environ["SHELL_RUNNER"] = "local"
     
     # Update the existing Config class object in place
     from config import Config
     Config.DATABASE_URL = test_db
+    Config.FIELD_ENCRYPT_KEY = os.environ["FIELD_ENCRYPT_KEY"]
     Config.WORKER_MODE = worker_mode
     Config.SHELL_RUNNER = "local"
     Config.DB_POOL_MIN = 1
