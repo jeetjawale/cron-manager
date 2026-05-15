@@ -56,12 +56,13 @@ This mode runs shell jobs directly on the host with `/bin/sh -lc`.
 
 - Docker-backed execution still relies on a high-trust daemon boundary.
 - The production smoke check validates startup/runtime shape, not full end-to-end execution under hardened topology.
+- The production integration check exercises the dedicated API, worker, runner, and scheduler process shape, but it defaults to `PROD_TEST_SHELL_RUNNER=local` so it can run without Docker. Use `PROD_TEST_SHELL_RUNNER=docker` when you need to validate the Docker-backed shell path.
 - The runner service is the only process that requires Docker socket access.
 
 Operational deployment guidance lives in [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Next Hardening Steps
 
-- Move shell execution into a separate runner service with a narrower API.
-- Add production-path tests that validate worker, scheduler, and shell execution together.
+- Keep runner isolation narrow: API, worker, and scheduler should not gain Docker socket access.
+- Add broader production-path coverage for hardened Docker-backed execution.
 - Expand and keep the deployment guide current as the production posture changes.

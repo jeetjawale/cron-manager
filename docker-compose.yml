@@ -31,8 +31,8 @@ services:
       WORKER_MODE: external
       SHELL_RUNNER: docker
       COOKIE_SECURE: "false"
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
-      FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}
+      JWT_SECRET_KEY: '${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}'
+      FIELD_ENCRYPT_KEY: '${FIELD_ENCRYPT_KEY:?FIELD_ENCRYPT_KEY must be set - generate with: python -c "import secrets; print(secrets.token_hex(32))"}'
     ports:
       - "5000:5000"
     command: ["python", "app.py"]
