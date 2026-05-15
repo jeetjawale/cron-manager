@@ -36,7 +36,7 @@ async function finishOnboarding(page, request) {
 
 async function loginViaUi(page, request, username, password) {
   await page.goto("/login");
-  await page.getByPlaceholder("jeet").fill(username);
+  await page.getByPlaceholder("admin").fill(username);
   await page.getByPlaceholder("••••••••").fill(password);
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect

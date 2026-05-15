@@ -363,7 +363,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                       className="inp mono"
                       value={form.ssh_key_path}
                       onChange={(e) => set("ssh_key_path", e.target.value)}
-                      placeholder="/home/jeet/.ssh/id_rsa"
+                      placeholder="/home/user/.ssh/id_rsa"
                     />
                   </Field>
                   <SoftPanel tone="green" style={{ fontSize: 12 }}>

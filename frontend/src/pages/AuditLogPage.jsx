@@ -71,7 +71,7 @@ export default function AuditLogPage() {
   };
 
   useEffect(() => {
-    load();
+    Promise.resolve().then(load);
   }, []);
 
   if (!can("view_audit_log")) {

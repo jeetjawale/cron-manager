@@ -32,7 +32,7 @@ export default function useJobsResource(activeTag) {
   }, [activeTag]);
 
   useEffect(() => {
-    load();
+    Promise.resolve().then(load);
   }, [load]);
 
   const deleteEntry = useCallback(

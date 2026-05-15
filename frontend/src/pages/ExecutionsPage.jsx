@@ -28,7 +28,7 @@ export default function ExecutionsPage() {
 
   // Auto-refresh when no search active
   useEffect(() => {
-    load();
+    Promise.resolve().then(load);
     if (!search.trim()) {
       const t = setInterval(load, 10000);
       return () => clearInterval(t);
@@ -37,8 +37,10 @@ export default function ExecutionsPage() {
 
   // Debounce search
   useEffect(() => {
-    setSearching(true);
-    const t = setTimeout(load, 400);
+    const t = setTimeout(() => {
+      setSearching(true);
+      load();
+    }, 400);
     return () => clearTimeout(t);
   }, [search, filter, load]);
 
