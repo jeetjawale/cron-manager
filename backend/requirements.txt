@@ -11,7 +11,7 @@ bcrypt==5.0.0
 cryptography>=42.0.0
 paramiko==4.0.0
 psutil>=6.0.0
-requests>=2.32.0
+requests>=2.34.2
 python-dotenv>=1.0.0
 gevent>=24.0.0
 gevent-websocket>=0.10.1
