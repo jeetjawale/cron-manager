@@ -99,7 +99,7 @@ async function finishOnboarding(page, request) {
 
 async function loginViaUi(page, request, username, password) {
   await page.goto("/login");
-  await page.getByPlaceholder("jeet").fill(username);
+  await page.getByPlaceholder("admin").fill(username);
   await page.getByPlaceholder("••••••••").fill(password);
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect
@@ -126,7 +126,7 @@ test("user onboarding skip lands on jobs and user management stays blocked", asy
   const username = "onboard_user";
   await page.goto("/login");
   await page.getByRole("button", { name: "Register" }).click();
-  await page.getByPlaceholder("jeet").fill(username);
+  await page.getByPlaceholder("admin").fill(username);
   await page.getByPlaceholder("••••••••").fill("Password123!");
   await page.getByRole("button", { name: "Create Account" }).click();
 

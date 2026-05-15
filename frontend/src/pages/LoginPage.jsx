@@ -256,7 +256,7 @@ export default function LoginPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
               <label className="lbl">Username</label>
-              <input className="inp" value={form.username} onChange={(e) => set('username', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="jeet" autoFocus />
+              <input className="inp" value={form.username} onChange={(e) => set('username', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="admin" autoFocus />
             </div>
 
             <div>
