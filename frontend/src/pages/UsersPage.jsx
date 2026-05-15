@@ -86,7 +86,7 @@ export default function UsersPage() {
   }, [showToast]);
 
   useEffect(() => {
-    load();
+    Promise.resolve().then(load);
   }, [load]);
 
   if (!can("manage_users"))

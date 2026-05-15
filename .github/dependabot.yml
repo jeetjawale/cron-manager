@@ -41,7 +41,6 @@ updates:
           - "version-update:semver-major"
       - dependency-name: "eslint-plugin-react-hooks"
         update-types:
-          - "version-update:semver-minor"
           - "version-update:semver-major"
     labels:
       - "dependencies"

@@ -72,7 +72,7 @@ export default function NodesPage() {
   };
 
   useEffect(() => {
-    load();
+    Promise.resolve().then(load);
   }, []);
 
   const del = async (id) => {
