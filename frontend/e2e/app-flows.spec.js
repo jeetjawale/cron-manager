@@ -13,7 +13,7 @@ async function registerUser(request, username, password) {
     },
     data: { username, password, bootstrap_token: BOOTSTRAP_TOKEN },
   });
-  expect(response.ok()).toBeTruthy();
+  expect(response.ok(), await response.text()).toBeTruthy();
   return response.json();
 }
 
