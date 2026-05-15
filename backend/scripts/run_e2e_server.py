@@ -25,6 +25,10 @@ def _configure_env():
     os.environ.setdefault("SKIP_SANDBOX_WARMUP", "true")
     os.environ.setdefault("JWT_SECRET_KEY", "example-e2e-jwt-secret")
     os.environ.setdefault(
+        "INITIAL_ADMIN_BOOTSTRAP_TOKEN",
+        os.getenv("TEST_INITIAL_ADMIN_BOOTSTRAP_TOKEN", "example-test-bootstrap-token"),
+    )
+    os.environ.setdefault(
         "FIELD_ENCRYPT_KEY",
         "example-e2e-field-key",
     )
