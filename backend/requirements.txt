@@ -13,7 +13,7 @@ paramiko==5.0.0
 psutil>=7.2.2
 requests>=2.34.2
 python-dotenv>=1.2.2
-gevent>=24.0.0
+gevent>=26.4.0
 gevent-websocket>=0.10.1
 gunicorn>=26.0.0
 psycopg2-binary>=2.9.12
