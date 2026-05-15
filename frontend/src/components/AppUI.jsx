@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
 export function Button({
@@ -54,10 +54,17 @@ export function Button({
 }
 
 export function Input({ label, error, ...props }) {
+  const generatedId = useId();
+  const id = props.id || generatedId;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 5, width: "100%" }}>
-      {label && <label className="lbl">{label}</label>}
-      <input className="inp" {...props} />
+      {label && (
+        <label className="lbl" htmlFor={id}>
+          {label}
+        </label>
+      )}
+      <input className="inp" id={id} {...props} />
       {error && <p style={{ fontSize: 11, color: "var(--red)", marginTop: 2 }}>{error}</p>}
     </div>
   );
