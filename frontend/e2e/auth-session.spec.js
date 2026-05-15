@@ -12,7 +12,7 @@ async function registerUser(request, username, password) {
     },
     data: { username, password, bootstrap_token: BOOTSTRAP_TOKEN },
   });
-  expect(response.ok()).toBeTruthy();
+  expect(response.ok(), await response.text()).toBeTruthy();
 }
 
 async function finishOnboarding(page, request) {
@@ -54,23 +54,17 @@ test("password change forces reauth and clears the browser session", async ({
   await registerUser(request, "alice_pw", "Password123!");
   await loginViaUi(page, request, "alice_pw", "Password123!");
 
-  const dialogs = [];
-  page.on("dialog", async (dialog) => {
-    dialogs.push(dialog.message());
-    await dialog.accept();
-  });
-
   await page.goto("/account");
-  await page.getByPlaceholder("Current password").fill("Password123!");
-  await page.getByPlaceholder("New password").fill("Password456!");
+  await page.getByLabel("Current password").fill("Password123!");
+  await page.getByLabel("New password").fill("Password456!");
   await page.getByRole("button", { name: "Update" }).click();
 
+  await expect(page.getByText("Password updated. Please sign in again.")).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("cm_token"))).toBeNull();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem("cm_user")))
     .toBeNull();
-  expect(dialogs).toContain("Password updated. Please sign in again.");
 
   await page.goto("/account");
   await expect(page).toHaveURL(/\/login$/);
