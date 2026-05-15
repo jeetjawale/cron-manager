@@ -1,6 +1,6 @@
-# CronManager Frontend
+# cron-manager Frontend
 
-This frontend is a Vite + React application for the CronManager UI.
+This frontend is a Vite + React application for the `cron-manager` UI.
 
 ## Scripts
 

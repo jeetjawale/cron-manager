@@ -29,7 +29,7 @@ Notes:
 - The API should enqueue work only.
 - The worker should drain the execution queue as a separate process.
 - The runner should execute shell jobs as a separate process role.
-- The scheduler should be a single dedicated process if scheduled jobs are enabled. Do not run multiple schedulers against the same database unless you add your own leader-election or singleton controls.
+- The scheduler uses a PostgreSQL session-level advisory lock before starting the APScheduler engine. Running one scheduler process per database is still the simplest operational shape; multiple scheduler processes can stand by for failover, but they must all point at the same PostgreSQL database and you should verify leader election in your environment.
 - The dedicated scheduler now reconciles enabled jobs from PostgreSQL on a recurring interval, so newly created or edited jobs can be picked up without restarting the scheduler process.
 - Shell execution still relies on Docker daemon access. Read [docs/SECURITY_MODEL.md](SECURITY_MODEL.md) before exposing shell jobs to untrusted users.
 
@@ -159,7 +159,7 @@ Operational notes:
 
 - Keep API, worker, runner, and scheduler on the same version during upgrades.
 - Point all processes at the same PostgreSQL database.
-- Run exactly one scheduler process per database.
+- Prefer one scheduler process per database unless you intentionally run standby scheduler processes and have verified PostgreSQL advisory-lock leader election in your environment.
 - If shell jobs are enabled, any process that can execute them should be treated as privileged infrastructure.
 
 ## Backup And Restore
