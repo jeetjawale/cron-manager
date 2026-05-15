@@ -61,8 +61,8 @@ test("password change forces reauth and clears the browser session", async ({
   });
 
   await page.goto("/account");
-  await page.getByPlaceholder("Current password").fill("Password123!");
-  await page.getByPlaceholder("New password").fill("Password456!");
+  await page.getByLabel("Current password").fill("Password123!");
+  await page.getByLabel("New password").fill("Password456!");
   await page.getByRole("button", { name: "Update" }).click();
 
   await expect(page).toHaveURL(/\/login$/);
