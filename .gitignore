@@ -234,3 +234,6 @@ pnpm-debug.log*
 
 
 docs/superpowers/
+AGENTS.md
+CLAUDE.md
+GEMINI.md

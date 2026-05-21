@@ -82,7 +82,7 @@ Runtime roles:
 - Runner: executes shell jobs through runner tasks; this is the only Compose service with Docker socket access.
 - Scheduler: loads enabled cron jobs and enqueues due work.
 - PostgreSQL: stores users, jobs, executions, queues, tokens, logs, pipelines, credentials, and migrations.
-- Frontend: React SPA served by Vite in development and by `vite preview` in the included Dockerfile.
+- Frontend: React SPA served by Vite in development and by Nginx in the included Dockerfile.
 
 ## Tech Stack
 
@@ -215,7 +215,7 @@ Services:
 - `worker`: execution queue worker.
 - `scheduler`: APScheduler process.
 - `runner`: runner process with `/var/run/docker.sock` mounted for Docker-backed shell jobs.
-- `frontend`: Vite-built frontend served on port `4173`.
+- `frontend`: Vite-built frontend served by Nginx on host port `4173`.
 
 Open:
 
