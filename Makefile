@@ -1,4 +1,4 @@
-.PHONY: backend-install frontend-install db-migrate db-reset test-db-migrate backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local test-prod-smoke test-prod-integration lint-py fmt-py-check clean-generated
+.PHONY: backend-install frontend-install db-migrate db-reset test-db-migrate backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev frontend-lint frontend-build frontend-e2e compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local test-prod-smoke test-prod-integration lint-py fmt-py-check requirements-lock requirements-lock-check verify clean-generated
 
 # Load .env file if it exists
 ifneq (,$(wildcard .env))
@@ -18,10 +18,11 @@ BACKEND_PYTHON ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/python" ]; then print
 BACKEND_PYTEST ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/pytest" ]; then printf 'venv/bin/pytest'; else printf 'pytest'; fi)
 BACKEND_RUFF ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/ruff" ]; then printf 'venv/bin/ruff'; else printf 'ruff'; fi)
 TEST_DB_URL ?= $(if $(TEST_DATABASE_URL),$(TEST_DATABASE_URL),postgresql://cronmanager:example-password@localhost:5432/cronmanager_test)
+PIP_TOOLS_CACHE_DIR ?= /tmp/pip-tools-cache
 
 backend-install:
 	cd $(BACKEND_DIR) && $(PYTHON) -m venv venv
-	$(VENV_PIP) install -r $(BACKEND_DIR)/requirements-dev.txt
+	$(VENV_PIP) install -r $(BACKEND_DIR)/requirements-dev.lock
 
 frontend-install:
 	cd $(FRONTEND_DIR) && npm install
@@ -59,6 +60,15 @@ runner:
 frontend-dev:
 	cd $(FRONTEND_DIR) && npm run dev
 
+frontend-lint:
+	cd $(FRONTEND_DIR) && npm run lint
+
+frontend-build:
+	cd $(FRONTEND_DIR) && npm run build
+
+frontend-e2e:
+	cd $(FRONTEND_DIR) && npm run test:e2e
+
 compose-build:
 	docker compose build
 
@@ -76,6 +86,13 @@ lint-py:
 
 fmt-py-check:
 	cd $(BACKEND_DIR) && $(BACKEND_RUFF) format --check .
+
+requirements-lock:
+	cd $(BACKEND_DIR) && PIP_TOOLS_CACHE_DIR="$(PIP_TOOLS_CACHE_DIR)" $(PYTHON) -m piptools compile --strip-extras --resolver=backtracking --output-file requirements.lock requirements.in
+	cd $(BACKEND_DIR) && PIP_TOOLS_CACHE_DIR="$(PIP_TOOLS_CACHE_DIR)" $(PYTHON) -m piptools compile --strip-extras --resolver=backtracking --output-file requirements-dev.lock requirements-dev.in
+
+requirements-lock-check: requirements-lock
+	git diff --exit-code -- $(BACKEND_DIR)/requirements.lock $(BACKEND_DIR)/requirements-dev.lock
 
 test-db-ensure:
 	@echo "Ensuring dedicated test database exists at $(TEST_DB_URL)"
@@ -115,6 +132,8 @@ test-prod-integration:
 	@echo "Running destructive production-role integration check against TEST_DATABASE_URL=$$TEST_DATABASE_URL"
 	@echo "WARNING: this resets the target schema and starts API, worker, runner, and scheduler subprocesses."
 	cd $(BACKEND_DIR) && TEST_DATABASE_URL="$$TEST_DATABASE_URL" PROD_TEST_SHELL_RUNNER="$${PROD_TEST_SHELL_RUNNER:-local}" $(BACKEND_PYTHON) scripts/production_integration_check.py
+
+verify: lint-py fmt-py-check test-py-local frontend-lint frontend-build frontend-e2e
 
 clean-generated:
 	rm -rf frontend/dist

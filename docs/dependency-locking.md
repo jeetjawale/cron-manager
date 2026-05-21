@@ -1,55 +1,42 @@
 # Backend Dependency Locking
 
-This project currently uses:
+This project uses:
 
-- `backend/requirements.txt` for runtime Python dependencies.
-- `backend/requirements-dev.txt` for development and test dependencies.
+- `backend/requirements.in` for direct runtime Python dependencies.
+- `backend/requirements-dev.in` for direct development and test dependencies.
+- `backend/requirements.lock` for pinned runtime Python installs.
+- `backend/requirements-dev.lock` for pinned development and CI Python installs.
 - `frontend/package-lock.json` for frontend npm dependency locking.
 
 ## Current Decision
 
-Do not add a backend lockfile yet.
+Use backend lockfiles for CI and Docker installs.
 
 Reasoning:
 
-- The backend is an application, not a published Python package.
-- Runtime dependencies are already constrained in `backend/requirements.txt`,
-  with a mix of exact pins and lower bounds.
-- CI installs from `backend/requirements-dev.txt`, so backend dependency drift is
-  visible in automated checks.
-- Adding a lockfile without adopting a lock-generation workflow would create a
-  file that is easy to let drift from the source requirements.
+- The backend is an application, so reproducible deployment installs matter.
+- Direct dependencies should stay readable in `.in` files.
+- Generated `.lock` files capture transitive dependency versions.
+- CI verifies lockfiles so they do not drift from the source `.in` files.
 
-## When To Revisit
+## Updating Backend Locks
 
-Add backend dependency locking before any of these become true:
-
-- tagged releases are expected to be reproducible from source
-- deployment artifacts need exact Python dependency provenance
-- enterprise/government users require dependency review
-- dependency updates become risky or hard to audit
-- multiple production deployments need identical Python environments
-
-## Recommended Future Approach
-
-Use `pip-tools`:
+Install `pip-tools`, edit the appropriate `.in` file, then regenerate locks:
 
 ```bash
 python -m pip install pip-tools
-pip-compile backend/requirements.in -o backend/requirements.txt
-pip-compile backend/requirements-dev.in -o backend/requirements-dev.txt
+make requirements-lock PYTHON=python
 ```
 
-That would require splitting the current requirements into source `.in` files
-and generated pinned `.txt` lock outputs.
+Check lock freshness without intentionally changing dependencies:
 
-If this route is adopted later:
+```bash
+make requirements-lock-check PYTHON=python
+```
 
-- mark generated files clearly
-- update `CONTRIBUTING.md`
-- update GitHub Actions to install from the generated locked files
-- configure Dependabot for the chosen source files
-- document the update workflow in `RELEASE_PROCESS.md`
+`backend/requirements.txt` and `backend/requirements-dev.txt` remain as
+compatibility files for tools that expect those names, but CI and Docker install
+from the `.lock` files.
 
 ## Frontend Status
 

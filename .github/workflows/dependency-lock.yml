@@ -1,0 +1,33 @@
+name: Dependency Lock
+
+on:
+  pull_request:
+    paths:
+      - "backend/requirements*.in"
+      - "backend/requirements*.lock"
+      - "backend/requirements*.txt"
+      - ".github/workflows/dependency-lock.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/requirements*.in"
+      - "backend/requirements*.lock"
+      - "backend/requirements*.txt"
+      - ".github/workflows/dependency-lock.yml"
+
+jobs:
+  backend-lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install pip-tools
+        run: python -m pip install --upgrade pip pip-tools
+
+      - name: Verify backend lock files are current
+        run: make requirements-lock-check PYTHON=python

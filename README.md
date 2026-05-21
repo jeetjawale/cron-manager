@@ -122,7 +122,7 @@ Storage and deployment:
 
 ## Prerequisites
 
-- Python 3.10 or newer.
+- Python 3.11 recommended. CI and Docker backend images use Python 3.11.
 - Node.js 20 recommended. The frontend Dockerfile and CI use Node 20.
 - npm.
 - PostgreSQL 14 or newer. The Compose file uses PostgreSQL 16.
@@ -426,6 +426,13 @@ Run Playwright E2E tests:
 export TEST_DATABASE_URL=postgresql://cronmanager:example-password@localhost:5432/cronmanager_test
 cd frontend
 npm run test:e2e
+```
+
+Run the full local verification set when PostgreSQL and Playwright browsers are
+available:
+
+```bash
+make verify
 ```
 
 Coverage reporting is not currently configured.
