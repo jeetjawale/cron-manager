@@ -1,0 +1,28 @@
+export const BLANK = {
+  name: "",
+  command: "",
+  job_type: "shell",
+  http_url: "",
+  http_method: "GET",
+  http_headers: "{}",
+  http_body: "",
+  node_id: "",
+  ssh_host: "",
+  ssh_port: 22,
+  ssh_user: "",
+  ssh_password: "",
+  ssh_key_path: "",
+  ssh_credential_id: "",
+  cron_expr: "",
+  enabled: 1,
+  depends_on: "",
+  retry_count: 0,
+  retry_delay: 60,
+  timeout_seconds: 0,
+  env_vars: "{}",
+  notify_on_fail: 0,
+  notify_on_recover: 0,
+  tags: "[]",
+};
+
+export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
