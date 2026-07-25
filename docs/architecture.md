@@ -1,223 +1,251 @@
-# Architecture
+# System Architecture
 
-`cron-manager` is a self-hosted web application for defining, scheduling,
-running, observing, and backing up cron-style jobs.
+`cron-manager` is a self-hosted web application for defining, scheduling, running, observing, and backing up cron-style jobs.
 
-The repository is organized around a React frontend, a Flask API control plane,
-PostgreSQL storage, and separate process roles for queue execution and
-scheduling.
+The system is built as a zero-dependency container stack using Docker Compose, consisting of a React SPA frontend served by Nginx, a Flask control plane, PostgreSQL storage, and decoupled background worker, scheduler, and sandboxed shell runner processes.
 
-## Repository Layout
+---
 
-```text
-backend/
-  app.py                 Flask app, blueprints, Socket.IO, health, metrics
-  config.py              Environment-driven configuration and runtime guards
-  migrations/            PostgreSQL migrations
-  models/database.py     psycopg2 connection pool and migration runner
-  routes/                REST API blueprints
-  scripts/               process entrypoints and operational checks
-  services/              domain logic for auth, jobs, execution, queues, security
-  tests/                 pytest API and service coverage
+## High-Level Architecture
 
-frontend/
-  src/api.js             Axios API wrapper
-  src/App.jsx            routing and authenticated layout
-  src/pages/             route-level UI pages
-  src/components/        shared UI and job/log components
-  src/context/           auth and toast context
-  e2e/                   Playwright browser tests
+```mermaid
+flowchart TD
+    subgraph Client["Client Tier"]
+        Browser["User Web Browser"]
+    end
 
-docs/
-  api.md                 API documentation
-  architecture.md        Architecture overview
+    subgraph ContainerStack["Docker Compose Stack"]
+        subgraph FrontendTier["Frontend Tier (Port 5500)"]
+            Nginx["Nginx Reverse Proxy\n(React 19 SPA)"]
+        end
+
+        subgraph ControlTier["Control Plane Tier (Port 5501)"]
+            API["Flask API Server\n(Gunicorn + Socket.IO)"]
+        end
+
+        subgraph ProcessingTier["Background Processing Tier"]
+            Worker["Queue Worker\n(run_worker.py)"]
+            Scheduler["Cron Scheduler\n(run_scheduler.py / APScheduler)"]
+            Runner["Sandboxed Shell Runner\n(run_runner.py)"]
+        end
+
+        subgraph StorageTier["Data Tier (Port 5502)"]
+            Postgres[("PostgreSQL 18\n(psycopg2 Connection Pool)")]
+        end
+    end
+
+    subgraph HostSystem["Host System / Docker Daemon"]
+        DockerSock["Docker Socket\n(/var/run/docker.sock)"]
+        DockerSandbox["Isolated Docker Containers\n(busybox:1.36.1)"]
+    end
+
+    subgraph ExternalTargets["External Targets"]
+        SSHNodes["Remote SSH Nodes"]
+        WebServices["HTTP Webhooks / Endpoints"]
+    end
+
+    %% Communications
+    Browser -->|HTTP / WebSockets| Nginx
+    Nginx -->|Proxy /api & /socket.io| API
+    
+    API -->|Read / Write / Auth| Postgres
+    Worker -->|Poll execution_queue| Postgres
+    Scheduler -->|Poll & Leader Lock| Postgres
+    Runner -->|Poll runner_tasks| Postgres
+    
+    Scheduler -->|Enqueue Due Jobs| Postgres
+    Worker -->|Enqueue Shell Tasks| Postgres
+    Worker -->|Execute HTTP & Port Jobs| WebServices
+    Worker -->|Execute SSH Jobs| SSHNodes
+    
+    Runner -->|Spawn Sandbox| DockerSock
+    DockerSock -->|Run Isolated Job| DockerSandbox
+    
+    API -.->|Real-time Logs over Socket.IO| Browser
 ```
 
-## Runtime Components
-
-### Frontend
-
-The frontend is a Vite/React single-page app. It uses:
-
-- `frontend/src/api.js` for API calls through Axios.
-- `frontend/src/context` for auth/session state.
-- `frontend/src/App.jsx` for guarded routes and navigation.
-- `socket.io-client` for live log updates.
-
-In local development, `frontend/vite.config.js` proxies `/api` and `/socket.io`
-to the Flask backend at `http://localhost:5000`.
-
-### API Process
-
-`backend/app.py` creates the Flask application, configures JWT, CORS, Socket.IO,
-request logging, health checks, metrics, and route blueprints.
-
-Registered API areas:
-
-- auth and account management
-- jobs
-- executions
-- pipelines
-- nodes
-- SSH credentials
-- backup/import/export
-- webhooks
-- analytics
-- status and badges
-- audit log
-- AI cron generation
-
-The API process should enqueue work and serve client traffic. In production it
-should run with `RUN_SCHEDULER=false` and `WORKER_MODE=external`.
-
-### Worker Process
-
-The worker process drains `execution_queue`.
-
-Entry point:
-
-```bash
-cd backend
-python scripts/run_worker.py
-```
-
-The worker claims queued job or pipeline work, delegates shell jobs to the runner
-queue when configured, and persists execution results.
-
-### Runner Process
-
-The runner process drains `runner_tasks` and executes shell jobs.
-
-Entry point:
-
-```bash
-cd backend
-python scripts/run_runner.py
-```
-
-In Docker Compose, the runner is the only service that mounts
-`/var/run/docker.sock`. This keeps Docker daemon access out of the API, worker,
-and scheduler containers.
-
-### Scheduler Process
-
-The scheduler process loads enabled jobs from PostgreSQL and schedules them with
-APScheduler.
-
-Entry point:
-
-```bash
-cd backend
-python scripts/run_scheduler.py
-```
-
-Production deployments should run one scheduler process per database.
-
-## Data Storage
-
-The application uses PostgreSQL directly through `psycopg2`. There is no ORM.
-
-`backend/models/database.py` provides:
-
-- `ThreadedConnectionPool` setup.
-- Row mapping through `DBRow`.
-- Compatibility helpers for `?` and named SQL parameters.
-- Migration discovery and application from `backend/migrations`.
-
-Important tables include:
-
-- `users`
-- `jobs`
-- `executions`
-- `pipelines`
-- `pipeline_runs`
-- `execution_queue`
-- `runner_tasks`
-- `execution_log_events`
-- `process_heartbeats`
-- `refresh_tokens`
-- `token_blocklist`
-- `api_keys`
-- `invites`
-- `password_reset_tokens`
-- `audit_logs`
-- `nodes`
-- `ssh_credentials`
-- `circuit_breakers`
+---
 
 ## Job Execution Flow
 
-Manual run flow:
+### 1. Manual & Webhook Job Run Flow
 
-1. Client calls `POST /api/jobs/<id>/run`.
-2. API validates auth, permissions, job ownership, and request shape.
-3. API enqueues work in `execution_queue`.
-4. Worker claims the queue item.
-5. Worker loads the job and runs the appropriate execution path.
-6. Shell jobs are sent to the runner task queue when using the external runner
-   model.
-7. Execution output and status are written to PostgreSQL.
-8. Live log events are emitted over Socket.IO and stored in
-   `execution_log_events`.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as User / Webhook
+    participant API as Flask API
+    participant DB as PostgreSQL (execution_queue)
+    participant Worker as Worker Process
+    participant RunnerDB as PostgreSQL (runner_tasks)
+    participant Runner as Runner Process
+    participant Docker as Docker Engine
+    participant Sockets as Socket.IO Server
 
-Scheduled flow:
+    User->>API: POST /api/jobs/{id}/run
+    API->>API: Authenticate JWT / API Key & Check RBAC
+    API->>DB: Enqueue job into execution_queue
+    API-->>User: 202 Accepted {execution_id}
 
-1. Scheduler loads enabled jobs.
-2. APScheduler fires when a cron expression is due.
-3. Scheduler enqueues the job into `execution_queue`.
-4. Worker and runner process the job through the same execution path as manual
-   runs.
+    Worker->>DB: Claim next queued item
+    
+    alt Shell Job Type
+        Worker->>RunnerDB: Enqueue shell task into runner_tasks
+        Runner->>RunnerDB: Claim runner task
+        Runner->>Docker: Run job in sandboxed container (busybox)
+        Docker-->>Runner: Stream stdout/stderr & exit code
+        Runner->>Sockets: Emit real-time log events
+        Sockets-->>User: WebSocket live log stream
+        Runner->>DB: Update execution status & log events
+    else HTTP / SSH / Port Job Type
+        Worker->>Worker: Execute HTTP/SSH/Port check directly
+        Worker->>Sockets: Emit real-time log events
+        Sockets-->>User: WebSocket live log stream
+        Worker->>DB: Update execution status & log events
+    end
+```
 
-## Security Model
+### 2. Scheduled Cron Trigger Flow
 
-Key implemented boundaries:
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Scheduler as Scheduler Process
+    participant DB as PostgreSQL
+    participant Worker as Worker Process
 
-- JWT access tokens and refresh-token sessions.
-- API keys with hashed storage.
-- Token blocklist and refresh-token revocation.
-- Role-based permissions.
-- Runtime guards in `backend/config.py`.
-- Field encryption through `FIELD_ENCRYPT_KEY`.
-- Command sanitizer for high-risk shell patterns.
-- Docker-backed shell execution with resource limits.
-- Docker socket access isolated to the runner service in Compose.
-- WebSocket authentication with JWT/API-key revocation checks.
-- Audit logging.
+    Scheduler->>DB: Acquire PostgreSQL Advisory Lock (Leader Election)
+    loop Every SCHEDULER_SYNC_SECONDS
+        Scheduler->>DB: Reconcile & load enabled cron jobs
+    end
+    Note over Scheduler: APScheduler fires on cron expression
+    Scheduler->>DB: Enqueue job into execution_queue
+    Worker->>DB: Claim & execute job
+```
 
-## Configuration Model
+---
 
-Configuration is environment-driven through `backend/config.py` and `.env`
-loading from `python-dotenv`.
+## Data Model & Schema
 
-Important production settings:
+```mermaid
+erDiagram
+    users ||--o{ jobs : "created by"
+    users ||--o{ api_keys : "owns"
+    users ||--o{ refresh_tokens : "has"
+    users ||--o{ audit_logs : "performed by"
+    
+    jobs ||--o{ executions : "has history"
+    jobs ||--o{ execution_queue : "enqueued in"
+    jobs ||--o{ runner_tasks : "runs shell tasks"
+    jobs ||--o{ execution_log_events : "emits logs"
 
-- `DEBUG=false`
-- `WORKER_MODE=external`
-- `SHELL_RUNNER=docker`
-- `RUN_SCHEDULER=false` on the API process
-- `RUN_SCHEDULER=true` on exactly one scheduler process
-- `COOKIE_SECURE=true` behind HTTPS
-- strong unique `JWT_SECRET_KEY`
-- configured `FIELD_ENCRYPT_KEY`
+    pipelines ||--o{ pipeline_runs : "has runs"
+    nodes ||--o{ jobs : "targets"
+    ssh_credentials ||--o{ jobs : "authenticates"
 
-## Testing Architecture
+    users {
+        int id PK
+        string username
+        string password_hash
+        string role
+        boolean is_active
+        timestamp created_at
+    }
 
-Backend:
+    jobs {
+        int id PK
+        string name
+        string job_type
+        string command
+        string cron_expr
+        int enabled
+        string tags
+        string env_vars
+        int timeout_seconds
+        int retry_count
+    }
 
-- `backend/tests/` contains pytest coverage for API flows, auth, jobs, queues,
-  scheduler behavior, runtime boundaries, websocket security, backup, pipelines,
-  SSH credentials, and worker resilience.
+    executions {
+        int id PK
+        int job_id FK
+        timestamp started_at
+        timestamp ended_at
+        int exit_code
+        string stdout
+        string stderr
+        string status
+        string triggered_by
+    }
 
-Frontend:
+    execution_queue {
+        int id PK
+        int job_id FK
+        string status
+        timestamp created_at
+        timestamp locked_at
+    }
 
-- `frontend/e2e/` contains Playwright tests.
-- `frontend/playwright.config.js` starts the backend test server and Vite dev
-  server for browser tests.
+    runner_tasks {
+        int id PK
+        int execution_id FK
+        int job_id FK
+        string command
+        string status
+    }
+```
 
-## Deployment Shapes
+---
 
-Supported deployment path in the repository:
+## Security Model & Trust Boundaries
 
-- Docker Compose / Portainer through `docker-compose.yml`.
+```mermaid
+flowchart LR
+    subgraph PublicTrust["Untrusted / External Zone"]
+        Client["Browser / Webhook Client"]
+    end
 
-The recommended shape separates API, worker, runner, scheduler, and PostgreSQL into containers. Shell execution is isolated in the runner container.
+    subgraph AppTrust["Application Trust Zone"]
+        Frontend["Nginx Reverse Proxy"]
+        APIControl["Flask API & Socket.IO"]
+        DB["PostgreSQL Storage"]
+        WorkerProc["Worker Process"]
+        SchedulerProc["Scheduler Process"]
+    end
+
+    subgraph HighTrust["High-Trust Sandbox Zone"]
+        RunnerProc["Sandboxed Shell Runner"]
+        Daemon["Docker Daemon Socket"]
+        Container["Container Sandbox"]
+    end
+
+    Client -->|JWT / API Key| Frontend
+    Frontend --> APIControl
+    APIControl --> DB
+    WorkerProc --> DB
+    SchedulerProc --> DB
+
+    WorkerProc -.->|Shell Job Queue| DB
+    DB -.->|Poll Task| RunnerProc
+    
+    RunnerProc == "/var/run/docker.sock" ==> Daemon
+    Daemon --> Container
+```
+
+### Security Principles:
+1. **Isolated Docker Socket**: The Docker socket (`/var/run/docker.sock`) is mounted **ONLY** on the `runner` container. The API, worker, scheduler, and frontend containers have **no access** to Docker daemon APIs.
+2. **Container Sandboxing**: Shell commands run inside ephemeral Docker containers (`busybox:1.36.1`) with restricted CPU limits (`1.0`), memory limits (`256m`), PID limits (`128`), and temporary memory filesystems (`tmpfs`).
+3. **Encrypted Storage**: Sensitive fields (SSH private keys, node passwords, environment variables) are encrypted at rest using AES field encryption (`FIELD_ENCRYPT_KEY`).
+4. **WebSocket Security**: Socket.IO events validate JWT revocation (blocklist) and API key expiration before emitting live log streams.
+
+---
+
+## Process Roles Breakdown
+
+| Service Role | Container | Responsibilities | Docker Socket Access |
+| :--- | :--- | :--- | :--- |
+| **Frontend** | `frontend` | Serves React SPA & proxies `/api` and `/socket.io` via Nginx. | No |
+| **API** | `api` | Handles REST endpoints, authentication, RBAC, webhooks, audit logging, & WebSockets. | No |
+| **PostgreSQL** | `postgres` | Persistent storage & database queue backplane. | No |
+| **Worker** | `worker` | Drains `execution_queue`, executes HTTP/SSH/Port checks. | No |
+| **Scheduler** | `scheduler` | Loads enabled jobs & enqueues due work using APScheduler. | No |
+| **Runner** | `runner` | Drains `runner_tasks` & executes shell jobs in Docker sandboxes. | **Yes** |
