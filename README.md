@@ -240,7 +240,10 @@ Copy `.env.example` to `.env` and fill in at minimum the **Required** fields bef
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `ANTHROPIC_API_KEY` | Enables `/api/ai/cron` natural-language cron generation | _(disabled)_ |
+| `AI_PROVIDER` | Preferred AI provider (`auto`, `openai`, `anthropic`, `gemini`) | `auto` |
+| `OPENAI_API_KEY` | OpenAI API key for `/api/ai/cron` (uses `gpt-4o-mini`) | _(disabled)_ |
+| `ANTHROPIC_API_KEY` | Anthropic API key for `/api/ai/cron` (uses `claude-3-5-sonnet`) | _(disabled)_ |
+| `GEMINI_API_KEY` | Google Gemini API key for `/api/ai/cron` (uses `gemini-2.0-flash`) | _(disabled)_ |
 
 ---
 
