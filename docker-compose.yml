@@ -33,7 +33,7 @@ services:
       WORKER_MODE: external
       SHELL_RUNNER: docker
       SKIP_SANDBOX_WARMUP: "true"
-      COOKIE_SECURE: "false"
+      INITIAL_ADMIN_BOOTSTRAP_TOKEN: ${INITIAL_ADMIN_BOOTSTRAP_TOKEN:-cronmanager-admin-secret-token}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-default_jwt_secret_key_change_in_production_32bytes}
       FIELD_ENCRYPT_KEY: ${FIELD_ENCRYPT_KEY:-default_field_encrypt_key_change_in_production_32bytes}
     ports:

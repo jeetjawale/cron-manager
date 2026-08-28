@@ -100,20 +100,27 @@ def run_job(job, triggered_by="scheduler", queue_id=None):
         emit_log(job_id, {"type": "start", "triggered_by": triggered_by})
         result = runner(job_data, triggered_by, queue_id=queue_id)
 
-        for attempt in range(retry_count):
-            if result["exit_code"] == 0:
-                break
-            emit_log(
-                job_id,
-                {
-                    "type": "stdout",
-                    "data": f"\n⟳ Retry {attempt + 1}/{retry_count} — waiting {retry_delay}s...\n",
-                },
-            )
-            time.sleep(retry_delay)
-            retry_label = f"retry-{attempt + 1}"
-            emit_log(job_id, {"type": "start", "triggered_by": retry_label})
-            result = runner(job_data, retry_label, queue_id=queue_id)
+        if result["exit_code"] != 0 and result["exit_code"] != -4:
+            current_attempt = 0
+            if str(triggered_by).startswith("retry-"):
+                try:
+                    current_attempt = int(str(triggered_by).split("-")[1])
+                except (IndexError, ValueError):
+                    current_attempt = 0
+
+            if current_attempt < retry_count:
+                next_attempt = current_attempt + 1
+                retry_label = f"retry-{next_attempt}"
+                emit_log(
+                    job_id,
+                    {
+                        "type": "stdout",
+                        "data": f"\n⟳ Retry {next_attempt}/{retry_count} scheduled in {retry_delay}s...\n",
+                    },
+                )
+                from services.job_queue import enqueue_job
+
+                enqueue_job(job_id, triggered_by=retry_label, delay_seconds=retry_delay)
 
         return result
     finally:

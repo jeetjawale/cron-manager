@@ -1,0 +1,23 @@
+# Caddyfile — TLS termination reverse proxy
+#
+# Replace {$DOMAIN} with your actual domain (e.g., cron.example.com).
+# Caddy automatically provisions and renews Let's Encrypt certificates.
+#
+# For local development, use: DOMAIN=localhost docker compose -f docker-compose.yml -f docker-compose.tls.yml up
+# Caddy will use a self-signed certificate for localhost.
+
+{$DOMAIN:localhost} {
+	# API and Socket.IO → backend Flask app
+	handle /api/* {
+		reverse_proxy api:5000
+	}
+
+	handle /socket.io/* {
+		reverse_proxy api:5000
+	}
+
+	# Everything else → frontend Nginx
+	handle {
+		reverse_proxy frontend:80
+	}
+}

@@ -8,9 +8,9 @@ def _get_ip_address():
     if not has_request_context():
         return None
 
-    forwarded_for = request.headers.get("X-Forwarded-For", "")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
+    # ProxyFix middleware (configured in app.py) sets request.remote_addr
+    # to the real client IP from the trusted proxy's X-Forwarded-For entry.
+    # Do NOT read X-Forwarded-For directly — it is trivially spoofable.
     return request.remote_addr or "unknown"
 
 

@@ -108,3 +108,19 @@ def test_backup_import_rolls_back_failed_rows_and_continues(monkeypatch):
     assert body["rejected"] == 1
     assert "Bad Job" in body["errors"][0]
     assert calls == {"rollback": 1, "commit": 1, "close": 1}
+
+
+def test_rewrite_positional_params_preserves_literals():
+    import models.database as database
+
+    assert database._rewrite_positional_params("SELECT * FROM tbl WHERE id = ?") == "SELECT * FROM tbl WHERE id = %s"
+    assert (
+        database._rewrite_positional_params("SELECT * FROM tbl WHERE msg = 'What?' AND id = ?")
+        == "SELECT * FROM tbl WHERE msg = 'What?' AND id = %s"
+    )
+    assert (
+        database._rewrite_positional_params("WHERE a = 'it''s ?' AND b = ?")
+        == "WHERE a = 'it''s ?' AND b = %s"
+    )
+    assert database._rewrite_positional_params('SELECT "col_?" FROM tbl WHERE x = ?') == 'SELECT "col_?" FROM tbl WHERE x = %s'
+

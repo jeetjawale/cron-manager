@@ -1,0 +1,41 @@
+# docker-compose.tls.yml — Overlay for production TLS via Caddy
+#
+# Usage:
+#   DOMAIN=cron.example.com docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#
+# This overlay:
+#   1. Adds a Caddy reverse proxy with automatic Let's Encrypt certificates
+#   2. Removes direct port exposure on api and frontend
+#   3. Sets COOKIE_SECURE=true and updates FRONTEND_URL for HTTPS
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    depends_on:
+      - api
+      - frontend
+
+  # Remove direct port exposure — traffic goes through Caddy
+  api:
+    ports: !reset []
+    environment:
+      FRONTEND_URL: https://${DOMAIN:-localhost}
+      COOKIE_SECURE: "true"
+
+  frontend:
+    ports: !reset []
+
+volumes:
+  caddy-data:
+  caddy-config:

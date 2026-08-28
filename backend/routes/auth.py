@@ -53,11 +53,10 @@ LOCKOUT_SECS = 900
 
 
 def _get_ip():
-    return (
-        request.headers.get("X-Forwarded-For", request.remote_addr or "unknown")
-        .split(",")[0]
-        .strip()
-    )
+    # ProxyFix middleware (configured in app.py) sets request.remote_addr
+    # to the real client IP from the trusted proxy's X-Forwarded-For entry.
+    # Do NOT read X-Forwarded-For directly — it is trivially spoofable.
+    return request.remote_addr or "unknown"
 
 
 def _get_user_agent():

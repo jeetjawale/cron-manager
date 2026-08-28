@@ -29,6 +29,7 @@ from flask import Flask, g, session as ws_session, request as flask_request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, decode_token
 from flask_socketio import SocketIO, join_room, disconnect
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +98,13 @@ app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = Config.JWT_SECRET_KEY
 app.config["JWT_ACCESS_TOKEN_EXPIRES"] = Config.JWT_ACCESS_TOKEN_EXPIRES
 
+# Fix X-Forwarded-For handling: trust the last proxy hop only.
+# This ensures request.remote_addr returns the real client IP from X-Real-IP
+# or the rightmost entry in X-Forwarded-For, preventing spoofing by attackers
+# who set X-Forwarded-For: fake-ip in their request headers.
+# Adjust x_for/x_proto if you have multiple reverse proxies chained.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=0)
+
 CORS(app, origins=[Config.FRONTEND_URL], supports_credentials=True)
 
 jwt = JWTManager(app)
@@ -156,7 +164,7 @@ def _log_request(response):
         flask_request.path,
         response.status_code,
         duration_ms,
-        flask_request.headers.get("X-Forwarded-For", flask_request.remote_addr or "-"),
+        flask_request.remote_addr or "-",
         actor["username"] if actor else "-",
     )
     return response
@@ -463,6 +471,7 @@ if not _debug_mode or _is_reloader_child:
 if __name__ == "__main__":
     socketio.run(
         app,
+        host="0.0.0.0",
         debug=_debug_mode,
         port=Config.PORT,
         allow_unsafe_werkzeug=True,

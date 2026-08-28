@@ -161,10 +161,48 @@ def _rewrite_named_params(query):
     return re.sub(r":([a-zA-Z_][a-zA-Z0-9_]*)", r"%(\1)s", query)
 
 
-def _rewrite_positional_params(query):
+def _rewrite_positional_params(query: str) -> str:
     if "?" not in query:
         return query
-    return "%s".join(query.split("?"))
+
+    result = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(query)
+
+    while i < n:
+        ch = query[i]
+
+        if ch == "'" and not in_double:
+            if in_single and i + 1 < n and query[i + 1] == "'":
+                result.append("''")
+                i += 2
+                continue
+            in_single = not in_single
+            result.append(ch)
+            i += 1
+            continue
+
+        if ch == '"' and not in_single:
+            if in_double and i + 1 < n and query[i + 1] == '"':
+                result.append('""')
+                i += 2
+                continue
+            in_double = not in_double
+            result.append(ch)
+            i += 1
+            continue
+
+        if ch == "?" and not in_single and not in_double:
+            result.append("%s")
+            i += 1
+            continue
+
+        result.append(ch)
+        i += 1
+
+    return "".join(result)
 
 
 def _prepare_query(query, params):

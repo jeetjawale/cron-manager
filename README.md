@@ -34,6 +34,16 @@ Once started, open your browser:
 | Backend API | `5501` | Flask REST API + Socket.IO |
 | PostgreSQL | `5502` | Database (for direct access / migrations) |
 
+### Production Deployment with HTTPS
+
+For production, use the TLS overlay to add automatic HTTPS via [Caddy](https://caddyserver.com/):
+
+```bash
+DOMAIN=cron.example.com docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+```
+
+Caddy will automatically provision a Let's Encrypt certificate for your domain. Set `DOMAIN` to your public hostname. For local testing, omit `DOMAIN` (defaults to `localhost` with a self-signed certificate).
+
 ---
 
 ## Features

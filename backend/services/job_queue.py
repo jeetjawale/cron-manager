@@ -41,23 +41,32 @@ def enqueue_job(
     requested_by_user_id=None,
     conn=None,
     run_inline_sync=False,
+    delay_seconds=0,
 ):
     owns_connection = conn is None
     conn = conn or get_connection()
-    queue_id = conn.execute(
+    if delay_seconds and delay_seconds > 0:
+        query = """
+            INSERT INTO execution_queue (target_type, job_id, triggered_by, requested_by_user_id, created_at)
+            VALUES ('job', ?, ?, ?, CURRENT_TIMESTAMP + (? * INTERVAL '1 second'))
         """
-        INSERT INTO execution_queue (target_type, job_id, triggered_by, requested_by_user_id)
-        VALUES ('job', ?, ?, ?)
-        """,
-        (job_id, triggered_by, requested_by_user_id),
-    ).lastrowid
+        params = (job_id, triggered_by, requested_by_user_id, delay_seconds)
+    else:
+        query = """
+            INSERT INTO execution_queue (target_type, job_id, triggered_by, requested_by_user_id)
+            VALUES ('job', ?, ?, ?)
+        """
+        params = (job_id, triggered_by, requested_by_user_id)
+
+    queue_id = conn.execute(query, params).lastrowid
     if owns_connection:
         conn.commit()
         conn.close()
-        if run_inline_sync and Config.WORKER_MODE == "inline":
-            run_worker_once_sync()
-        else:
-            kick_worker_once()
+        if not delay_seconds:
+            if run_inline_sync and Config.WORKER_MODE == "inline":
+                run_worker_once_sync()
+            else:
+                kick_worker_once()
     return queue_id
 
 
@@ -87,7 +96,7 @@ def claim_next_queue_item(worker_id=None):
             WITH next_item AS (
                 SELECT id
                 FROM execution_queue
-                WHERE status = 'pending' AND cancel_requested = 0
+                WHERE status = 'pending' AND cancel_requested = 0 AND created_at <= CURRENT_TIMESTAMP
                 ORDER BY created_at ASC, id ASC
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
