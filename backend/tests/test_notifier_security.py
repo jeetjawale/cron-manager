@@ -11,8 +11,12 @@ def test_notify_user_can_disable_global_fallback(monkeypatch):
     import services.notifier as notifier
 
     calls = []
-    monkeypatch.setattr(notifier, "_telegram", lambda message, chat_id: calls.append(("telegram", chat_id)))
-    monkeypatch.setattr(notifier, "_email", lambda message, smtp_to: calls.append(("email", smtp_to)))
+    monkeypatch.setattr(
+        notifier, "_telegram", lambda message, chat_id: calls.append(("telegram", chat_id))
+    )
+    monkeypatch.setattr(
+        notifier, "_email", lambda message, smtp_to: calls.append(("email", smtp_to))
+    )
 
     delivered = notifier.notify_user(
         "reset-link",
@@ -28,8 +32,12 @@ def test_notify_user_returns_true_when_global_fallback_used(monkeypatch):
     import services.notifier as notifier
 
     calls = []
-    monkeypatch.setattr(notifier, "_telegram", lambda message, chat_id: calls.append(("telegram", chat_id)))
-    monkeypatch.setattr(notifier, "_email", lambda message, smtp_to: calls.append(("email", smtp_to)))
+    monkeypatch.setattr(
+        notifier, "_telegram", lambda message, chat_id: calls.append(("telegram", chat_id))
+    )
+    monkeypatch.setattr(
+        notifier, "_email", lambda message, smtp_to: calls.append(("email", smtp_to))
+    )
     monkeypatch.setattr(notifier.Config, "TELEGRAM_CHAT_ID", "admins")
     monkeypatch.setattr(notifier.Config, "SMTP_TO", "alerts@example.com")
 
@@ -77,7 +85,7 @@ def test_email_html_escapes_message_content(monkeypatch):
     monkeypatch.setattr(notifier.Config, "SMTP_PASS", "secret")
     monkeypatch.setattr(notifier.Config, "FRONTEND_URL", "https://cron.example.com")
 
-    notifier._email('<b>bad</b><script>alert(1)</script>', "user@example.com")
+    notifier._email("<b>bad</b><script>alert(1)</script>", "user@example.com")
 
     parsed = message_from_string(sent["message"])
     html_body = next(

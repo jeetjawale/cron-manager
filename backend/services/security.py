@@ -186,6 +186,7 @@ def create_api_key(user_id, name, permissions=None, expires_days=None):
 
 def list_api_keys(user_id):
     import logging
+
     log = logging.getLogger(__name__)
 
     conn = get_connection()
@@ -208,7 +209,9 @@ def list_api_keys(user_id):
                 # BUG-006 fix: Log corrupted permissions data for investigation
                 log.error(
                     "Failed to parse permissions for API key %s (user %s): %s",
-                    item.get("id"), user_id, e
+                    item.get("id"),
+                    user_id,
+                    e,
                 )
                 item["permissions"] = []
             items.append(item)
@@ -296,6 +299,7 @@ def issue_password_reset_token(user_id, ip_address=None):
         tuple: (raw_token, token_id) or (None, None) if rate limited
     """
     import logging
+
     log = logging.getLogger(__name__)
 
     conn = get_connection()
@@ -308,11 +312,13 @@ def issue_password_reset_token(user_id, ip_address=None):
             AND created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'
             AND used_at IS NULL
             """,
-            (user_id,)
+            (user_id,),
         ).fetchone()[0]
 
         if recent_tokens >= 3:
-            log.warning("Password reset rate limit hit for user_id %s from IP %s", user_id, ip_address)
+            log.warning(
+                "Password reset rate limit hit for user_id %s from IP %s", user_id, ip_address
+            )
             return None, None
 
         # BUG-003: Shorter token lifetime (15 minutes instead of 2 hours)
@@ -344,12 +350,12 @@ def log_password_reset_attempt(token_hash, success=False, ip_address=None, user_
     BUG-003: Add comprehensive audit logging for password reset attempts.
     """
     import logging
+
     log = logging.getLogger(__name__)
 
     status = "SUCCESS" if success else "FAILED"
     log.warning(
-        "Password reset attempt %s from IP %s, User-Agent %s",
-        status, ip_address, user_agent
+        "Password reset attempt %s from IP %s, User-Agent %s", status, ip_address, user_agent
     )
 
 

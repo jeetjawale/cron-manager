@@ -176,7 +176,7 @@ def test_backup_import_rejects_secret_bearing_payloads(api):
                     "name": "Unsafe Import",
                     "command": "echo nope",
                     "job_type": "shell",
-                    "env_vars": "{\"API_KEY\":\"secret\"}",
+                    "env_vars": '{"API_KEY":"secret"}',
                 }
             ]
         },
@@ -211,7 +211,10 @@ def test_password_based_node_is_rejected_in_production_runtime(api):
         token=token,
     )
     assert created.status_code == 400
-    assert "SSH key path" in created.json()["error"] or "password-based remote nodes" in created.json()["error"]
+    assert (
+        "SSH key path" in created.json()["error"]
+        or "password-based remote nodes" in created.json()["error"]
+    )
 
 
 def test_node_test_connection_failure_returns_error_status(api):

@@ -312,13 +312,13 @@ def run_worker_loop(run_once=False, poll_seconds=1.0, handler=None):
     # For continuous loop, use LISTEN if possible
     conn = get_connection()
     try:
-        conn.set_isolation_level(0) # Autocommit mode for LISTEN
+        conn.set_isolation_level(0)  # Autocommit mode for LISTEN
         cur = conn.cursor()
         cur.execute("LISTEN execution_queue_new_item")
         log.info("Worker listening for PostgreSQL notifications on 'execution_queue_new_item'")
-        
+
         import select
-        
+
         while True:
             # First try to claim any existing items (drain the queue)
             item = claim_next_queue_item()
@@ -326,7 +326,7 @@ def run_worker_loop(run_once=False, poll_seconds=1.0, handler=None):
                 if handler:
                     handler(item)
                 continue
-            
+
             # If no items, wait for notification or timeout
             if select.select([conn], [], [], poll_seconds) == ([], [], []):
                 # Timeout occurred, just continue and poll once just in case

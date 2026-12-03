@@ -36,8 +36,10 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 # Auth Helpers (SocketIO specific)
 # ---------------------------------------------------------------------------
 
+
 def ws_authenticated(f):
     """Decorator to check token blocklist and API key validity on every event."""
+
     @wraps(f)
     def wrapped(*args, **kwargs):
         # 1. Check JWT JTI against blocklist
@@ -50,23 +52,26 @@ def ws_authenticated(f):
                 log.warning("WebSocket event rejected: token has been revoked")
                 disconnect()
                 return
-        
+
         # 2. Check API key validity
         api_key_id = ws_session.get("api_key_id")
         if api_key_id:
             conn = _get_conn()
             row = conn.execute(
                 "SELECT id FROM api_keys WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)",
-                (api_key_id,)
+                (api_key_id,),
             ).fetchone()
             conn.close()
             if not row:
                 log.warning("WebSocket event rejected: API key has been revoked or expired")
                 disconnect()
                 return
-                
+
         return f(*args, **kwargs)
+
     return wrapped
+
+
 from models.database import get_connection as _get_conn
 from models.database import init_db
 from routes.ai import ai_bp
@@ -250,9 +255,7 @@ def health():
             "runner": heartbeats.get("runner", 0),
         },
         "stale_services": [
-            service
-            for service in expected_services
-            if heartbeats.get(service, 0) == 0
+            service for service in expected_services if heartbeats.get(service, 0) == 0
         ],
     }, 200 if db_ok else 503
 
@@ -365,11 +368,11 @@ def on_connect():
         if not user:
             log.warning("WebSocket connection rejected: invalid API key")
             return False
-            
+
         # Store API key ID for subsequent event verification (SEC-005)
         ws_session["api_key_id"] = api_key["id"]
         ws_session["auth_type"] = "api_key"
-        
+
         for room in _socket_rooms_for_user(user):
             join_room(room)
         log.debug("WebSocket client connected via API key %s", api_key["id"])
@@ -390,7 +393,7 @@ def on_connect():
         if row:
             log.warning("WebSocket connection rejected: token has been revoked")
             return False  # reject revoked token
-            
+
         # Store JTI for subsequent event verification (SEC-005)
         ws_session["jti"] = jti
         ws_session["auth_type"] = "jwt"

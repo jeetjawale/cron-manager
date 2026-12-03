@@ -127,7 +127,9 @@ def load_node_payload(data, existing=None, user=None):
     try:
         name = (data.get("name", "").strip() or (existing or {}).get("name", "")).strip()
         host = (data.get("host", "").strip() or (existing or {}).get("host", "")).strip()
-        username = (data.get("username", "").strip() or (existing or {}).get("username", "")).strip()
+        username = (
+            data.get("username", "").strip() or (existing or {}).get("username", "")
+        ).strip()
         raw_ssh_key_path = (
             data.get("ssh_key_path", "").strip()
             if "ssh_key_path" in data
@@ -139,7 +141,9 @@ def load_node_payload(data, existing=None, user=None):
             if "ssh_credential_id" in data
             else (existing or {}).get("ssh_credential_id")
         )
-        ssh_credential_id = int(raw_credential_id) if raw_credential_id not in (None, "", False) else None
+        ssh_credential_id = (
+            int(raw_credential_id) if raw_credential_id not in (None, "", False) else None
+        )
         if ssh_credential_id:
             try:
                 credential = load_accessible_credential(ssh_credential_id, user=user, conn=conn)
@@ -165,7 +169,12 @@ def load_node_payload(data, existing=None, user=None):
         if existing is None:
             raw_password = str(data.get("password", "") or "").strip()
             payload["password"] = _normalize_password(raw_password)
-            if payload["password"] and not ssh_key_path and not ssh_credential_id and not Config.DEBUG:
+            if (
+                payload["password"]
+                and not ssh_key_path
+                and not ssh_credential_id
+                and not Config.DEBUG
+            ):
                 raise NodeValidationError(
                     "password-based remote nodes are only allowed when DEBUG=true; use an SSH key path"
                 )

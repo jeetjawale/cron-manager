@@ -74,13 +74,7 @@ def _call_gemini(text: str) -> dict:
         url,
         headers={"Content-Type": "application/json"},
         json={
-            "contents": [
-                {
-                    "parts": [
-                        {"text": f"{SYSTEM_PROMPT}\n\nInput: {text}"}
-                    ]
-                }
-            ],
+            "contents": [{"parts": [{"text": f"{SYSTEM_PROMPT}\n\nInput: {text}"}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "maxOutputTokens": 200,
@@ -135,7 +129,9 @@ def generate_cron_from_text(
 
     if not api_key:
         return None, (
-            {"error": f"Provider '{selected_provider}' is not configured. Set {env_var_name} in .env"},
+            {
+                "error": f"Provider '{selected_provider}' is not configured. Set {env_var_name} in .env"
+            },
             503,
         )
 
@@ -148,6 +144,9 @@ def generate_cron_from_text(
     except requests.exceptions.RequestException as e:
         return None, ({"error": f"AI API error ({selected_provider}): {str(e)}"}, 502)
     except (json.JSONDecodeError, KeyError, IndexError) as e:
-        return None, ({"error": f"AI ({selected_provider}) returned unexpected response format: {str(e)}"}, 502)
+        return None, (
+            {"error": f"AI ({selected_provider}) returned unexpected response format: {str(e)}"},
+            502,
+        )
     except Exception as e:
         return None, ({"error": f"Unexpected AI error ({selected_provider}): {str(e)}"}, 500)

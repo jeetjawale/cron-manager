@@ -117,9 +117,7 @@ def rotate_refresh_token(raw_token):
 def prune_refresh_tokens():
     conn = get_connection()
     now = int(time.time())
-    result = conn.execute(
-        "DELETE FROM refresh_tokens WHERE expires_at < ?", (now,)
-    )
+    result = conn.execute("DELETE FROM refresh_tokens WHERE expires_at < ?", (now,))
     deleted = result.rowcount
     conn.commit()
     conn.close()
@@ -135,9 +133,7 @@ def prune_refresh_tokens():
 def prune_blocklisted_tokens():
     conn = get_connection()
     now = int(time.time())
-    result = conn.execute(
-        "DELETE FROM token_blocklist WHERE expires_at < ?", (now,)
-    )
+    result = conn.execute("DELETE FROM token_blocklist WHERE expires_at < ?", (now,))
     deleted = result.rowcount
     conn.commit()
     conn.close()

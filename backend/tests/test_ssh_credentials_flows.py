@@ -1,11 +1,6 @@
 def _fake_private_key(label):
-    marker = "PRIVATE " "KEY"
-    return (
-        "-----BEGIN OPENSSH "
-        f"{marker}-----\n{label}\n"
-        "-----END OPENSSH "
-        f"{marker}-----"
-    )
+    marker = "PRIVATE KEY"
+    return f"-----BEGIN OPENSSH {marker}-----\n{label}\n-----END OPENSSH {marker}-----"
 
 
 def test_create_list_and_delete_ssh_credentials(api):

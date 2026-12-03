@@ -162,21 +162,31 @@ def _resolve_registration_role(user_count, invite_token, bootstrap_token):
     if user_count == 0:
         expected_bootstrap = Config.INITIAL_ADMIN_BOOTSTRAP_TOKEN
         if not expected_bootstrap:
-            return None, None, (
-                jsonify(
-                    {
-                        "error": (
-                            "Initial admin bootstrap is disabled. Configure "
-                            "INITIAL_ADMIN_BOOTSTRAP_TOKEN and register with bootstrap_token."
-                        )
-                    }
+            return (
+                None,
+                None,
+                (
+                    jsonify(
+                        {
+                            "error": (
+                                "Initial admin bootstrap is disabled. Configure "
+                                "INITIAL_ADMIN_BOOTSTRAP_TOKEN and register with bootstrap_token."
+                            )
+                        }
+                    ),
+                    403,
                 ),
-                403,
             )
         if bootstrap_token != expected_bootstrap:
-            return None, None, (
-                jsonify({"error": "Valid bootstrap_token is required for the initial admin account"}),
-                403,
+            return (
+                None,
+                None,
+                (
+                    jsonify(
+                        {"error": "Valid bootstrap_token is required for the initial admin account"}
+                    ),
+                    403,
+                ),
             )
         return "admin", None, None
 
@@ -240,7 +250,7 @@ def register():
         # Verify invite can be redeemed before creating user
         invite_valid = conn.execute(
             "SELECT id FROM invites WHERE id=? AND redeemed_at IS NULL AND revoked_at IS NULL",
-            (invite["id"],)
+            (invite["id"],),
         ).fetchone()
         if not invite_valid:
             conn.close()
@@ -264,7 +274,7 @@ def register():
         # Now redeem the invite within same transaction
         conn.execute(
             "UPDATE invites SET redeemed_at=CURRENT_TIMESTAMP, redeemed_by_user_id=? WHERE id=?",
-            (user_id, invite["id"])
+            (user_id, invite["id"]),
         )
 
     conn.commit()
@@ -431,7 +441,8 @@ def update_notification_settings():
     # BUG-010 fix: Improved email validation
     if email:
         import re
-        email_pattern = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+
+        email_pattern = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
         if not email_pattern.match(email):
             return jsonify({"error": "Invalid email address format"}), 400
         # Additional check: must have @ and domain with at least one dot
@@ -892,10 +903,12 @@ def request_password_reset():
     if raw_token is None:
         # Rate limited
         log.warning("Password reset rate limited for user %s from IP %s", username, ip)
-        return jsonify({
-            "message": "If the account exists, a reset token has been issued",
-            "warning": "Too many reset attempts. Please wait 1 hour before trying again."
-        }), 429
+        return jsonify(
+            {
+                "message": "If the account exists, a reset token has been issued",
+                "warning": "Too many reset attempts. Please wait 1 hour before trying again.",
+            }
+        ), 429
 
     delivered = False
     if not Config.PASSWORD_RESET_DEBUG_TOKENS:
@@ -944,7 +957,9 @@ def request_password_reset():
             if Config.PASSWORD_RESET_DEBUG_TOKENS
             else "If the account exists, a reset token has been issued"
         ),
-        "delivery": "debug" if Config.PASSWORD_RESET_DEBUG_TOKENS else ("notified" if delivered else "unavailable"),
+        "delivery": "debug"
+        if Config.PASSWORD_RESET_DEBUG_TOKENS
+        else ("notified" if delivered else "unavailable"),
     }
     if Config.PASSWORD_RESET_DEBUG_TOKENS:
         payload["reset_token"] = raw_token
@@ -975,9 +990,9 @@ def admin_issue_password_reset(uid):
     raw_token, _token_id = issue_password_reset_token(target["id"], ip_address=ip)
 
     if raw_token is None:
-        return jsonify({
-            "error": "Rate limit exceeded. Please wait before issuing another reset."
-        }), 429
+        return jsonify(
+            {"error": "Rate limit exceeded. Please wait before issuing another reset."}
+        ), 429
 
     delivered = False
     try:
@@ -1016,7 +1031,9 @@ def admin_issue_password_reset(uid):
     )
     response = {
         "message": "Password reset issued",
-        "delivery": "debug" if Config.PASSWORD_RESET_DEBUG_TOKENS else ("notified" if delivered else "manual"),
+        "delivery": "debug"
+        if Config.PASSWORD_RESET_DEBUG_TOKENS
+        else ("notified" if delivered else "manual"),
         "expires_in": "15 minutes",
     }
     if Config.PASSWORD_RESET_DEBUG_TOKENS:
@@ -1074,10 +1091,7 @@ def confirm_password_reset():
 
     # BUG-003: Log successful reset
     log_password_reset_attempt(
-        _hash_secret(raw_token),
-        success=True,
-        ip_address=ip,
-        user_agent=user_agent
+        _hash_secret(raw_token), success=True, ip_address=ip, user_agent=user_agent
     )
 
     # BUG-003: Send confirmation email
@@ -1105,4 +1119,6 @@ def confirm_password_reset():
         target_name=user["username"],
         details={"ip": ip, "user_agent": user_agent},
     )
-    return jsonify({"message": "Password has been reset successfully. Please log in with your new password."})
+    return jsonify(
+        {"message": "Password has been reset successfully. Please log in with your new password."}
+    )

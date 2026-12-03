@@ -102,8 +102,12 @@ def test_local_shell_blocks_complex_shell_syntax(monkeypatch):
     logs = []
 
     monkeypatch.setattr(execution_runners.Config, "SHELL_RUNNER", "local")
-    monkeypatch.setattr(execution_runners, "save_and_notify", lambda job, result: saved.append(result))
-    monkeypatch.setattr(execution_runners, "emit_log", lambda job_id, data: logs.append((job_id, data)))
+    monkeypatch.setattr(
+        execution_runners, "save_and_notify", lambda job, result: saved.append(result)
+    )
+    monkeypatch.setattr(
+        execution_runners, "emit_log", lambda job_id, data: logs.append((job_id, data))
+    )
     monkeypatch.setattr(
         execution_runners,
         "run_monitored_subprocess",
@@ -132,7 +136,8 @@ def test_local_shell_expands_environment_references_without_shell(monkeypatch):
         execution_runners,
         "run_monitored_subprocess",
         lambda job_id, popen_args, **kwargs: (
-            calls.append((job_id, popen_args, kwargs)) or {
+            calls.append((job_id, popen_args, kwargs))
+            or {
                 "stdout": "ok\n",
                 "stderr": "",
                 "exit_code": 0,
@@ -171,7 +176,8 @@ def test_local_shell_keeps_single_quoted_and_escaped_dollar_literals(monkeypatch
         execution_runners,
         "run_monitored_subprocess",
         lambda job_id, popen_args, **kwargs: (
-            calls.append((job_id, popen_args, kwargs)) or {
+            calls.append((job_id, popen_args, kwargs))
+            or {
                 "stdout": "ok\n",
                 "stderr": "",
                 "exit_code": 0,
@@ -206,7 +212,9 @@ def test_run_ssh_reports_specific_configuration_errors(monkeypatch):
     def _capture_result(job):
         saved = []
         monkeypatch.setattr(execution_runners, "emit_log", lambda *args, **kwargs: None)
-        monkeypatch.setattr(execution_runners, "save_and_notify", lambda _job, result: saved.append(result))
+        monkeypatch.setattr(
+            execution_runners, "save_and_notify", lambda _job, result: saved.append(result)
+        )
         result = execution_runners.run_ssh(job, triggered_by="manual")
         assert saved and saved[0]["stderr"] == result["stderr"]
         return result

@@ -5,6 +5,7 @@ from models.database import get_connection
 
 log = logging.getLogger(__name__)
 
+
 def prune_execution_logs(days=None):
     """
     Delete execution log events older than the configured retention period.
@@ -23,7 +24,7 @@ def prune_execution_logs(days=None):
             DELETE FROM execution_log_events
             WHERE created_at < CURRENT_TIMESTAMP - (%s * INTERVAL '1 day')
             """,
-            (retention_days,)
+            (retention_days,),
         )
         conn.commit()
         count = result.rowcount
@@ -35,6 +36,7 @@ def prune_execution_logs(days=None):
         return 0
     finally:
         conn.close()
+
 
 def prune_old_executions(days=90):
     """
@@ -48,7 +50,7 @@ def prune_old_executions(days=90):
             DELETE FROM executions
             WHERE started_at < CURRENT_TIMESTAMP - (%s * INTERVAL '1 day')
             """,
-            (days,)
+            (days,),
         )
         conn.commit()
         count = result.rowcount

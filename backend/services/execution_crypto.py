@@ -40,9 +40,7 @@ def require_field_encryption(label, value, *, allow_empty_json=False):
     else:
         needs_encryption = bool(str(raw_value).strip())
     if needs_encryption and not _field_encrypt_key():
-        raise MissingFieldEncryptionKeyError(
-            f"{label} requires FIELD_ENCRYPT_KEY to be configured"
-        )
+        raise MissingFieldEncryptionKeyError(f"{label} requires FIELD_ENCRYPT_KEY to be configured")
 
 
 def decrypt_field(value):

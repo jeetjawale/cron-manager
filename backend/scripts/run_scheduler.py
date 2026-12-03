@@ -26,7 +26,7 @@ if __name__ == "__main__":
     if not Config.SKIP_SANDBOX_WARMUP:
         ensure_docker_sandbox_ready()
     start_scheduler()
-    
+
     try:
         import time
 

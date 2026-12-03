@@ -61,7 +61,11 @@ def test_api_key_permissions_are_scoped_and_filtered(api):
     )
     assert created.status_code == 201
     api_key = created.json()["api_key"]
-    assert created.json()["meta"]["permissions"] == ["view_own_jobs", "manage_users", "view_analytics"]
+    assert created.json()["meta"]["permissions"] == [
+        "view_own_jobs",
+        "manage_users",
+        "view_analytics",
+    ]
 
     me = api.get("/api/auth/me", api_key=api_key)
     assert me.status_code == 200

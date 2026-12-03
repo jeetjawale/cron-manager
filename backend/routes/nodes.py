@@ -45,7 +45,7 @@ def _test_node_with_system_ssh(node):
             "ConnectTimeout=10",
             "-p",
             str(node["port"]),
-            f'{node["username"]}@{node["host"]}',
+            f"{node['username']}@{node['host']}",
             "true",
         ]
 
@@ -57,8 +57,11 @@ def _test_node_with_system_ssh(node):
             check=False,
         )
         if result.returncode != 0:
-            message = (result.stderr or result.stdout or "").strip() or f"ssh exited with status {result.returncode}"
+            message = (
+                result.stderr or result.stdout or ""
+            ).strip() or f"ssh exited with status {result.returncode}"
             raise RuntimeError(message)
+
 
 @nodes_bp.route("/", methods=["GET"])
 @auth_required()

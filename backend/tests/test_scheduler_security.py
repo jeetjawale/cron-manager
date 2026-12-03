@@ -1,4 +1,5 @@
 """Tests for scheduler cleanup jobs and auth token replay protection."""
+
 import json
 import sys
 from pathlib import Path
@@ -40,9 +41,7 @@ def test_start_scheduler_registers_blocklist_prune_job(monkeypatch):
     prune_job = fake_scheduler._jobs["__cm_blocklist_prune__"]
     assert prune_job["name"] == "Prune expired token blocklist"
     # Verify it fires every 30 minutes by checking fields
-    minute_field = next(
-        f for f in prune_job["trigger"].fields if f.name == "minute"
-    )
+    minute_field = next(f for f in prune_job["trigger"].fields if f.name == "minute")
     assert str(minute_field) == "*/30"
 
 
@@ -59,9 +58,7 @@ def test_start_scheduler_registers_stale_job_cleanup(monkeypatch):
     assert "__cm_stale_running_cleanup__" in fake_scheduler._jobs
     cleanup_job = fake_scheduler._jobs["__cm_stale_running_cleanup__"]
     assert cleanup_job["name"] == "Clear stale running jobs"
-    minute_field = next(
-        f for f in cleanup_job["trigger"].fields if f.name == "minute"
-    )
+    minute_field = next(f for f in cleanup_job["trigger"].fields if f.name == "minute")
     assert str(minute_field) == "*/5"
 
 
@@ -149,6 +146,7 @@ def test_record_bulk_attempt_stores_timestamp(monkeypatch):
     monkeypatch.setattr(jobs_module, "get_connection", lambda: TrackingConn())
 
     import time
+
     monkeypatch.setattr(time, "time", lambda: 1700000000.0)
     jobs_module._record_bulk_attempt(42)
 

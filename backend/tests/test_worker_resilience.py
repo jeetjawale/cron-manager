@@ -11,8 +11,12 @@ def test_worker_marks_failed_when_job_runner_raises(monkeypatch):
 
     recorded = {}
 
-    monkeypatch.setattr(worker, "load_job_for_queue", lambda queue_id: {"id": 9, "job_type": "shell"})
-    monkeypatch.setattr(worker, "run_job", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(
+        worker, "load_job_for_queue", lambda queue_id: {"id": 9, "job_type": "shell"}
+    )
+    monkeypatch.setattr(
+        worker, "run_job", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
     monkeypatch.setattr(worker, "mark_queue_missing_job", lambda queue_id: None)
     monkeypatch.setattr(worker, "mark_queue_cancelled", lambda *args, **kwargs: None)
     monkeypatch.setattr(worker, "mark_queue_finished", lambda *args, **kwargs: None)
@@ -37,12 +41,24 @@ def test_pipeline_item_stops_when_run_can_no_longer_claim_step(monkeypatch):
     monkeypatch.setattr(worker, "load_pipeline_run_for_queue", lambda queue_id: pipeline_run)
     monkeypatch.setattr(worker, "is_cancel_requested", lambda queue_id: False)
     monkeypatch.setattr(worker, "_claim_pipeline_step", lambda run_id: False)
-    monkeypatch.setattr(worker, "run_job", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("job should not run")))
+    monkeypatch.setattr(
+        worker,
+        "run_job",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("job should not run")),
+    )
     monkeypatch.setattr(worker, "_update_pipeline_run", lambda *args, **kwargs: None)
     monkeypatch.setattr(worker, "mark_queue_missing_job", lambda queue_id: None)
     monkeypatch.setattr(worker, "mark_queue_failed", lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker, "mark_queue_finished", lambda *args, **kwargs: queue_updates.append(("finished", args, kwargs)))
-    monkeypatch.setattr(worker, "mark_queue_cancelled", lambda *args, **kwargs: queue_updates.append(("cancelled", args, kwargs)))
+    monkeypatch.setattr(
+        worker,
+        "mark_queue_finished",
+        lambda *args, **kwargs: queue_updates.append(("finished", args, kwargs)),
+    )
+    monkeypatch.setattr(
+        worker,
+        "mark_queue_cancelled",
+        lambda *args, **kwargs: queue_updates.append(("cancelled", args, kwargs)),
+    )
     monkeypatch.setattr(
         worker,
         "_set_pipeline_run_status",

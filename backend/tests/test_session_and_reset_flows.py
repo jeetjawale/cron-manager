@@ -129,9 +129,7 @@ def test_revoking_one_session_only_blocks_that_refresh_token(api):
 
     before_second_login = current.get("/api/auth/sessions", token=token)
     assert before_second_login.status_code == 200
-    active_before = {
-        row["id"] for row in before_second_login.json() if row["revoked_at"] is None
-    }
+    active_before = {row["id"] for row in before_second_login.json() if row["revoked_at"] is None}
 
     second = _new_session_client(api.base_url)
     second_login = second.login("admin", "Admin123!")

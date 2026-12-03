@@ -81,10 +81,11 @@ def _is_circuit_closed(service_name):
     if state["state"] == "open":
         # Check if we should try a half-open state
         from datetime import datetime, timezone
+
         opened_at = state["opened_at"]
         if not opened_at:
-             return True
-             
+            return True
+
         if isinstance(opened_at, str):
             opened_at = datetime.fromisoformat(opened_at.replace("Z", "+00:00"))
 

@@ -22,6 +22,7 @@ pipelines_bp = Blueprint("pipelines", __name__)
 def _utc_now_iso():
     return datetime.now(timezone.utc).isoformat()
 
+
 @pipelines_bp.route("/", methods=["GET"])
 @auth_required()
 def get_pipelines():
@@ -57,7 +58,9 @@ def create_pipeline():
     except (PipelineValidationError, PipelinePermissionError) as exc:
         if "conn" in locals():
             conn.close()
-        return jsonify({"error": str(exc)}), 403 if isinstance(exc, PipelinePermissionError) else 400
+        return jsonify({"error": str(exc)}), 403 if isinstance(
+            exc, PipelinePermissionError
+        ) else 400
 
     cur = conn.execute(
         """
@@ -106,7 +109,9 @@ def update_pipeline(pid):
         payload = load_pipeline_payload(request.json or {}, existing=pipeline, conn=conn, user=user)
     except (PipelineValidationError, PipelinePermissionError) as exc:
         conn.close()
-        return jsonify({"error": str(exc)}), 403 if isinstance(exc, PipelinePermissionError) else 400
+        return jsonify({"error": str(exc)}), 403 if isinstance(
+            exc, PipelinePermissionError
+        ) else 400
 
     before = pipeline_audit_details(pipeline)
     conn.execute(
@@ -116,7 +121,9 @@ def update_pipeline(pid):
         (payload["name"], payload["steps"], payload["enabled"], pid),
     )
     conn.commit()
-    pipeline = serialize_pipeline(conn.execute("SELECT * FROM pipelines WHERE id=?", (pid,)).fetchone())
+    pipeline = serialize_pipeline(
+        conn.execute("SELECT * FROM pipelines WHERE id=?", (pid,)).fetchone()
+    )
     conn.close()
     record_audit_event(
         "pipeline.updated",

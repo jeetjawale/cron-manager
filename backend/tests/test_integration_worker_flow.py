@@ -19,36 +19,39 @@ def setup_test_env(monkeypatch, worker_mode="external"):
     test_db = os.environ.get("TEST_DATABASE_URL")
     if not test_db:
         pytest.skip("TEST_DATABASE_URL not set")
-    
+
     os.environ["DATABASE_URL"] = test_db
     os.environ["FIELD_ENCRYPT_KEY"] = "test-encryption-key-must-be-long-enough-32-chars"
     os.environ["WORKER_MODE"] = worker_mode
     os.environ["SHELL_RUNNER"] = "local"
-    
+
     # Update the existing Config class object in place
     from config import Config
+
     Config.DATABASE_URL = test_db
     Config.FIELD_ENCRYPT_KEY = os.environ["FIELD_ENCRYPT_KEY"]
     Config.WORKER_MODE = worker_mode
     Config.SHELL_RUNNER = "local"
     Config.DB_POOL_MIN = 1
     Config.DB_POOL_MAX = 10
-    
+
     # Reset the pool in the database module
     if hasattr(models.database, "_POSTGRES_POOL") and models.database._POSTGRES_POOL:
         with suppress(Exception):
             models.database._POSTGRES_POOL.closeall()
     models.database._POSTGRES_POOL = None
 
+
 @pytest.fixture
 def runner_service(monkeypatch):
     setup_test_env(monkeypatch, worker_mode="external")
-    
+
     stop_event = threading.Event()
-    
+
     def _run():
         from services.execution_runner_queue import claim_next_runner_task
         from services.runner import _process_runner_task
+
         while not stop_event.is_set():
             try:
                 task = claim_next_runner_task()
@@ -58,12 +61,13 @@ def runner_service(monkeypatch):
                     time.sleep(0.1)
             except Exception:
                 time.sleep(0.5)
-                
+
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     yield
     stop_event.set()
     thread.join(timeout=2)
+
 
 def test_full_worker_execution_flow(api, monkeypatch, runner_service):
     """
@@ -96,26 +100,33 @@ def test_full_worker_execution_flow(api, monkeypatch, runner_service):
     def check_status():
         conn = models.database.get_connection()
         try:
-            row = conn.execute("SELECT status FROM execution_queue WHERE id = ?", (queue_id,)).fetchone()
-            return row["status"] if row and row["status"] in ("completed", "failed", "cancelled") else None
+            row = conn.execute(
+                "SELECT status FROM execution_queue WHERE id = ?", (queue_id,)
+            ).fetchone()
+            return (
+                row["status"]
+                if row and row["status"] in ("completed", "failed", "cancelled")
+                else None
+            )
         finally:
             conn.close()
 
     from conftest import wait_until
+
     status = wait_until(check_status, timeout=10)
     assert status == "completed"
 
     conn = models.database.get_connection()
     try:
         exec_row = conn.execute(
-            "SELECT * FROM executions WHERE job_id = ? ORDER BY id DESC LIMIT 1",
-            (job_id,)
+            "SELECT * FROM executions WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job_id,)
         ).fetchone()
         assert exec_row is not None
         assert exec_row["exit_code"] == 0
         assert "INTEGRATION_SUCCESS" in exec_row["stdout"]
     finally:
         conn.close()
+
 
 def test_pipeline_execution_flow_inline(api, monkeypatch):
     """
@@ -128,29 +139,41 @@ def test_pipeline_execution_flow_inline(api, monkeypatch):
     assert admin.status_code == 201
     token = admin.json()["token"]
 
-    job1 = api.post_json("/api/jobs/", {
-        "name": "Pipe Job 1",
-        "command": "echo STEP1",
-        "job_type": "shell",
-        "cron_expr": "* * * * *",
-        "enabled": 1,
-    }, token=token).json()
-    
-    job2 = api.post_json("/api/jobs/", {
-        "name": "Pipe Job 2",
-        "command": "echo STEP2",
-        "job_type": "shell",
-        "cron_expr": "* * * * *",
-        "enabled": 1,
-    }, token=token).json()
+    job1 = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Pipe Job 1",
+            "command": "echo STEP1",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 1,
+        },
+        token=token,
+    ).json()
 
-    pipeline = api.post_json("/api/pipelines/", {
-        "name": "Test Pipeline",
-        "steps": [
-            {"job_id": job1["id"], "stop_on_fail": True},
-            {"job_id": job2["id"], "stop_on_fail": True}
-        ]
-    }, token=token)
+    job2 = api.post_json(
+        "/api/jobs/",
+        {
+            "name": "Pipe Job 2",
+            "command": "echo STEP2",
+            "job_type": "shell",
+            "cron_expr": "* * * * *",
+            "enabled": 1,
+        },
+        token=token,
+    ).json()
+
+    pipeline = api.post_json(
+        "/api/pipelines/",
+        {
+            "name": "Test Pipeline",
+            "steps": [
+                {"job_id": job1["id"], "stop_on_fail": True},
+                {"job_id": job2["id"], "stop_on_fail": True},
+            ],
+        },
+        token=token,
+    )
     assert pipeline.status_code == 201
     pipeline_id = pipeline.json()["id"]
 
@@ -164,20 +187,27 @@ def test_pipeline_execution_flow_inline(api, monkeypatch):
     def check_status():
         conn = models.database.get_connection()
         try:
-            row = conn.execute("SELECT status FROM execution_queue WHERE id = ?", (queue_id,)).fetchone()
-            return row["status"] if row and row["status"] in ("completed", "failed", "cancelled") else None
+            row = conn.execute(
+                "SELECT status FROM execution_queue WHERE id = ?", (queue_id,)
+            ).fetchone()
+            return (
+                row["status"]
+                if row and row["status"] in ("completed", "failed", "cancelled")
+                else None
+            )
         finally:
             conn.close()
 
     from conftest import wait_until
+
     status = wait_until(check_status, timeout=10)
     assert status == "completed"
-    
+
     conn = models.database.get_connection()
     try:
         run_row = conn.execute(
             "SELECT id, status, step_results FROM pipeline_runs WHERE id = (SELECT pipeline_run_id FROM execution_queue WHERE id = ?)",
-            (queue_id,)
+            (queue_id,),
         ).fetchone()
         assert run_row["status"] == "success"
         results = json.loads(run_row["step_results"])

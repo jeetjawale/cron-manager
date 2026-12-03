@@ -23,7 +23,9 @@ def list_ssh_credentials():
     conn = get_connection()
     try:
         if user["role"] in ("admin", "manager"):
-            rows = conn.execute("SELECT * FROM ssh_credentials ORDER BY created_at DESC, id DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM ssh_credentials ORDER BY created_at DESC, id DESC"
+            ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT * FROM ssh_credentials WHERE user_id=? ORDER BY created_at DESC, id DESC",
@@ -58,7 +60,9 @@ def create_ssh_credential():
             (user["id"], payload["name"], payload["private_key"], payload["fingerprint"]),
         )
         conn.commit()
-        created = conn.execute("SELECT * FROM ssh_credentials WHERE id=?", (cur.lastrowid,)).fetchone()
+        created = conn.execute(
+            "SELECT * FROM ssh_credentials WHERE id=?", (cur.lastrowid,)
+        ).fetchone()
     finally:
         conn.close()
 

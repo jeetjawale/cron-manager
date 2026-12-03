@@ -19,13 +19,14 @@ from services.scheduler import schedule_job, unschedule_job
 jobs_bp = Blueprint("jobs", __name__)
 
 # Per-user bulk action rate limiting: max bulk requests per window
-BULK_RATE_LIMIT = 20          # max requests
-BULK_RATE_WINDOW = 60         # seconds
+BULK_RATE_LIMIT = 20  # max requests
+BULK_RATE_WINDOW = 60  # seconds
 
 
 def _check_bulk_rate_limit(user_id):
     """Return True if user is within bulk action rate limit, False if limited."""
     import time
+
     now = time.time()
     conn = get_connection()
     try:
@@ -46,6 +47,7 @@ def _check_bulk_rate_limit(user_id):
 def _record_bulk_attempt(user_id):
     """Record a bulk action attempt for rate limiting purposes."""
     import time
+
     now = time.time()
     conn = get_connection()
     try:
@@ -402,7 +404,9 @@ def cancel_job_route(jid):
             actor=user,
             target_id=job["id"],
             target_name=job["name"],
-            details={"queue_ids": [entry["id"] for entry in queue_updates]} if queue_updates else None,
+            details={"queue_ids": [entry["id"] for entry in queue_updates]}
+            if queue_updates
+            else None,
         )
         return jsonify(
             {
@@ -468,16 +472,16 @@ def bulk_action():
             actor=user,
             details={"requested_count": len(ids), "max_allowed": MAX_BULK_IDS},
         )
-        return jsonify(
-            {"error": f"Bulk action limited to {MAX_BULK_IDS} IDs per request"}
-        ), 400
+        return jsonify({"error": f"Bulk action limited to {MAX_BULK_IDS} IDs per request"}), 400
 
     if not user:
         return jsonify({"error": "User not found"}), 404
 
     conn = get_connection()
     ph = ",".join("?" * len(ids))
-    jobs = [dict(row) for row in conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()]
+    jobs = [
+        dict(row) for row in conn.execute(f"SELECT * FROM jobs WHERE id IN ({ph})", ids).fetchall()
+    ]
 
     if len(jobs) != len(set(ids)):
         conn.close()

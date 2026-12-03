@@ -84,7 +84,9 @@ def test_backup_import_rolls_back_failed_rows_and_continues(monkeypatch):
             calls["close"] += 1
 
     fake_conn = FakeConn()
-    monkeypatch.setattr(backup, "get_request_user", lambda: {"id": 1, "role": "admin", "username": "admin"})
+    monkeypatch.setattr(
+        backup, "get_request_user", lambda: {"id": 1, "role": "admin", "username": "admin"}
+    )
     monkeypatch.setattr(backup, "request_has_permission", lambda user, perm: True)
     monkeypatch.setattr(backup, "get_connection", lambda: fake_conn)
     monkeypatch.setattr(backup, "record_audit_event", lambda *args, **kwargs: None)
@@ -113,7 +115,10 @@ def test_backup_import_rolls_back_failed_rows_and_continues(monkeypatch):
 def test_rewrite_positional_params_preserves_literals():
     import models.database as database
 
-    assert database._rewrite_positional_params("SELECT * FROM tbl WHERE id = ?") == "SELECT * FROM tbl WHERE id = %s"
+    assert (
+        database._rewrite_positional_params("SELECT * FROM tbl WHERE id = ?")
+        == "SELECT * FROM tbl WHERE id = %s"
+    )
     assert (
         database._rewrite_positional_params("SELECT * FROM tbl WHERE msg = 'What?' AND id = ?")
         == "SELECT * FROM tbl WHERE msg = 'What?' AND id = %s"
@@ -122,5 +127,7 @@ def test_rewrite_positional_params_preserves_literals():
         database._rewrite_positional_params("WHERE a = 'it''s ?' AND b = ?")
         == "WHERE a = 'it''s ?' AND b = %s"
     )
-    assert database._rewrite_positional_params('SELECT "col_?" FROM tbl WHERE x = ?') == 'SELECT "col_?" FROM tbl WHERE x = %s'
-
+    assert (
+        database._rewrite_positional_params('SELECT "col_?" FROM tbl WHERE x = ?')
+        == 'SELECT "col_?" FROM tbl WHERE x = %s'
+    )

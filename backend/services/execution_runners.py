@@ -142,7 +142,7 @@ def _run_ssh_with_system_client(job, triggered_by, queue_id=None):
             f"ConnectTimeout={min(timeout, 10)}",
             "-p",
             str(connect_args["port"]),
-            f'{connect_args["username"]}@{connect_args["hostname"]}',
+            f"{connect_args['username']}@{connect_args['hostname']}",
             remote_command,
         ]
         emit_log(
@@ -370,7 +370,9 @@ def _build_sandboxed_shell_command(job):
     return docker_cmd, container_name
 
 
-def _finalize_shell_result(job, triggered_by, exec_result, started_at, timeout, persist_result=True):
+def _finalize_shell_result(
+    job, triggered_by, exec_result, started_at, timeout, persist_result=True
+):
     job_id = job["id"]
     if exec_result["cancelled"]:
         emit_log(job_id, {"type": "stderr", "data": "Cancelled\n"})

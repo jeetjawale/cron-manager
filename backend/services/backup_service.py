@@ -50,7 +50,9 @@ def validate_import_job(job):
     if job.get("webhook_secret"):
         raise BackupValidationError("Imported jobs must not include webhook_secret values")
     if job.get("ssh_credential_id"):
-        raise BackupValidationError("Imported jobs must not include managed ssh_credential_id values")
+        raise BackupValidationError(
+            "Imported jobs must not include managed ssh_credential_id values"
+        )
 
     env_vars = job.get("env_vars")
     if env_vars not in (None, "", "{}"):

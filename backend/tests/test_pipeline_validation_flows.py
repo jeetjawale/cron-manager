@@ -122,7 +122,11 @@ def test_pipeline_update_validates_required_name_and_steps(api):
 
     bad_enabled = api.put_json(
         f"/api/pipelines/{pipeline_id}",
-        {"name": "Still Valid", "steps": [{"job_id": job_id, "stop_on_fail": True}], "enabled": "yes"},
+        {
+            "name": "Still Valid",
+            "steps": [{"job_id": job_id, "stop_on_fail": True}],
+            "enabled": "yes",
+        },
         token=token,
     )
     assert bad_enabled.status_code == 400

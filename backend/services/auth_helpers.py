@@ -130,6 +130,7 @@ def get_current_user():
 
 def get_current_user_from_jwt():
     from flask_jwt_extended import get_jwt_identity
+
     username = get_jwt_identity()
     return get_user_by_username(username)
 

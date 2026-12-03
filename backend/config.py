@@ -35,7 +35,9 @@ class Config:
     DB_POOL_MAX = int(os.getenv("DB_POOL_MAX", "20"))
     WORKER_POLL_SECONDS = float(os.getenv("WORKER_POLL_SECONDS", "1.0"))
     SCHEDULER_SYNC_SECONDS = int(os.getenv("SCHEDULER_SYNC_SECONDS", "15"))
-    PROCESS_STALE_JOB_THRESHOLD_SECONDS = int(os.getenv("PROCESS_STALE_JOB_THRESHOLD_SECONDS", "3600"))
+    PROCESS_STALE_JOB_THRESHOLD_SECONDS = int(
+        os.getenv("PROCESS_STALE_JOB_THRESHOLD_SECONDS", "3600")
+    )
     PROCESS_HEARTBEAT_SECONDS = int(os.getenv("PROCESS_HEARTBEAT_SECONDS", "5"))
     PROCESS_STALE_SECONDS = int(os.getenv("PROCESS_STALE_SECONDS", "20"))
     RUNNER_POLL_SECONDS = float(os.getenv("RUNNER_POLL_SECONDS", "1.0"))
@@ -130,10 +132,10 @@ def iter_runtime_warnings(process_role="api") -> Iterable[str]:
         )
 
     if Config.SKIP_SANDBOX_WARMUP:
-        yield("Docker sandbox warmup is disabled via SKIP_SANDBOX_WARMUP=true.")
+        yield ("Docker sandbox warmup is disabled via SKIP_SANDBOX_WARMUP=true.")
 
     if process_role == "api" and Config.RUN_SCHEDULER:
-        yield(
+        yield (
             "Embedded scheduler startup in the api process is intended for debug/local use only. "
             "Production deployments should run backend/scripts/run_scheduler.py separately."
         )

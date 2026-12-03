@@ -39,7 +39,9 @@ def _managed_job_ids():
 def _load_enabled_jobs():
     conn = get_connection()
     try:
-        return [dict(row) for row in conn.execute("SELECT * FROM jobs WHERE enabled = 1").fetchall()]
+        return [
+            dict(row) for row in conn.execute("SELECT * FROM jobs WHERE enabled = 1").fetchall()
+        ]
     finally:
         conn.close()
 

@@ -63,10 +63,7 @@ def is_job_running(job_id: int) -> bool:
     """Check if job is running via database lock (works across processes)."""
     conn = get_connection()
     try:
-        row = conn.execute(
-            "SELECT is_running FROM jobs WHERE id=?",
-            (job_id,)
-        ).fetchone()
+        row = conn.execute("SELECT is_running FROM jobs WHERE id=?", (job_id,)).fetchone()
         return bool(row and row["is_running"])
     finally:
         conn.close()
@@ -101,7 +98,7 @@ def mark_running(job_id: int, instance_id: str = None) -> bool:
                 running_instance_id = ?
             WHERE id = ? AND is_running = 0
             """,
-            (instance_id, job_id)
+            (instance_id, job_id),
         )
         conn.commit()
         # rowcount > 0 means we successfully claimed it
@@ -122,7 +119,7 @@ def mark_done(job_id: int) -> None:
                 running_instance_id = NULL
             WHERE id = ?
             """,
-            (job_id,)
+            (job_id,),
         )
         conn.commit()
     finally:
