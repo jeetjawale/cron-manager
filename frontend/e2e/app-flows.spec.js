@@ -118,11 +118,19 @@ function pipelineCard(page, name) {
   return page.locator("div.card").filter({ has: page.getByText(name, { exact: true }) }).first();
 }
 
-test("user onboarding skip lands on jobs and user management stays blocked", async ({
-  request,
+test("first admin setup and regular user onboarding", async ({
   page,
 }) => {
-  await registerUser(request, "seed_admin", "Password123!");
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Register" }).click();
+  await page.getByLabel("Username", { exact: true }).fill("seed_admin");
+  await page.getByLabel("Password", { exact: true }).fill("Password123!");
+  await page.getByLabel("Bootstrap token (first account only)").fill(BOOTSTRAP_TOKEN);
+  await page.getByRole("button", { name: "Create Account" }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("cm_role"))).toBe("admin");
+  await page.evaluate(() => localStorage.clear());
+  await page.context().clearCookies();
   const username = "onboard_user";
   await page.goto("/login");
   await page.getByRole("button", { name: "Register" }).click();

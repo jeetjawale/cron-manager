@@ -212,8 +212,7 @@ export default function UsersPage() {
           <div>
             <h1 className="page-title">Users</h1>
             <p className="page-subtitle">
-              {users.length} members across the workspace. Manage roles, team invites, and the
-              permission model from one place.
+              Manage accounts, roles, and invites for this instance.
             </p>
           </div>
         </div>
@@ -300,7 +299,7 @@ export default function UsersPage() {
       </div>
 
       <div className="card section-card a-up d2">
-        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Team Invites</h3>
+        <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Account Invites</h3>
         <div
           style={{
             display: "grid",

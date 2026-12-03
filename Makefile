@@ -1,4 +1,4 @@
-.PHONY: backend-install frontend-install db-migrate db-reset test-db-migrate backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local test-prod-smoke test-prod-integration lint-py fmt-py-check clean-generated
+.PHONY: backend-install frontend-install db-migrate db-reset test-db-migrate backend-dev backend-prod worker scheduler scheduler-dev runner frontend-dev compose-build compose-up compose-down compose-migrate test-bash test-py test-py-testdb test-py-devdb test-db-ensure test-py-local lint-py fmt-py-check clean-generated
 
 # Load .env file if it exists
 ifneq (,$(wildcard .env))
@@ -13,7 +13,6 @@ PYTHON ?= python3
 VENV_DIR := $(BACKEND_DIR)/venv
 VENV_PYTHON := $(VENV_DIR)/bin/python
 VENV_PIP := $(VENV_DIR)/bin/pip
-VENV_PYTEST := $(VENV_DIR)/bin/pytest
 BACKEND_PYTHON ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/python" ]; then printf 'venv/bin/python'; else printf '$(PYTHON)'; fi)
 BACKEND_PYTEST ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/pytest" ]; then printf 'venv/bin/pytest'; else printf 'pytest'; fi)
 BACKEND_RUFF ?= $(shell if [ -x "$(BACKEND_DIR)/venv/bin/ruff" ]; then printf 'venv/bin/ruff'; else printf 'ruff'; fi)
@@ -24,7 +23,7 @@ backend-install:
 	$(VENV_PIP) install -r $(BACKEND_DIR)/requirements-dev.txt
 
 frontend-install:
-	cd $(FRONTEND_DIR) && npm install
+	cd $(FRONTEND_DIR) && npm ci
 
 db-migrate:
 	cd $(BACKEND_DIR) && $(BACKEND_PYTHON) scripts/run_migrations.py

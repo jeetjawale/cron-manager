@@ -14,7 +14,7 @@ def _configure_env():
     if not test_database_url:
         raise RuntimeError("TEST_DATABASE_URL is required for browser e2e tests")
 
-    os.environ.setdefault("DATABASE_URL", test_database_url)
+    os.environ["DATABASE_URL"] = test_database_url
     os.environ.setdefault("PORT", os.getenv("E2E_BACKEND_PORT", "5001"))
     os.environ.setdefault("DEBUG", "false")
     os.environ.setdefault("ENFORCE_RUNTIME_GUARDS", "false")

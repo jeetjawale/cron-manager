@@ -1,5 +1,4 @@
 import logging
-import time
 from datetime import datetime, timezone
 
 from services.execution_crypto import (

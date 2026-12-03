@@ -485,7 +485,7 @@ export function AccessStep({ role, content, onBack, onNext }) {
       <div style={STEP_LIST}>
         {[
           { label: "Create & manage jobs", ok: true },
-          { label: "View and run all team jobs", ok: role === "manager" },
+          { label: "View and run all jobs", ok: role === "manager" },
           { label: "Access analytics dashboard", ok: role === "manager" },
           { label: "Manage users and roles", ok: false },
           { label: "Export and import backup", ok: false },

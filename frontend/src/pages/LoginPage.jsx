@@ -7,12 +7,6 @@ import {
 } from '../api'
 import { useAuth } from '../context/useAuth'
 
-const ROLE_INFO = {
-  admin: { color: 'var(--accent)', label: 'Admin', desc: 'Full access + user management' },
-  manager: { color: 'var(--amber)', label: 'Manager', desc: 'All jobs + analytics, no user mgmt' },
-  user: { color: 'var(--green)', label: 'User', desc: 'Own jobs only' },
-}
-
 function EyeButton({ show, onToggle }) {
   return (
     <button
@@ -65,9 +59,7 @@ export default function LoginPage() {
   })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [showCode, setShowCode] = useState(false)
   const [showPass, setShowPass] = useState(false)
-  const [showBootstrapField, setShowBootstrapField] = useState(false)
 
   const [forgotOpen, setForgotOpen] = useState(Boolean(resetTokenFromUrl))
   const [forgotStep, setForgotStep] = useState(resetTokenFromUrl ? 'token' : 'email')
@@ -110,13 +102,6 @@ export default function LoginPage() {
     } catch (e) {
       const errorMessage =
         e.response?.data?.error || 'Cannot connect to server. Make sure the backend is running.'
-      if (
-        tab === 'register' &&
-        (errorMessage.includes('bootstrap_token') ||
-          errorMessage.includes('Initial admin bootstrap'))
-      ) {
-        setShowBootstrapField(true)
-      }
       setError(errorMessage)
     }
     setLoading(false)
@@ -177,28 +162,12 @@ export default function LoginPage() {
               </div>
             </div>
             <h1 className="page-title" style={{ fontSize: 'clamp(28px,4vw,40px)', marginBottom: 10 }}>
-              Clean orchestration for recurring work.
+              Your scheduled jobs
             </h1>
-            <p className="page-subtitle" style={{ maxWidth: 360, marginBottom: 24 }}>
-              Schedule shell, HTTP, SSH, and port checks with execution history,
-              live logs, recovery workflows, and team controls in one place.
+            <p className="page-subtitle" style={{ maxWidth: 360 }}>
+              Schedule shell commands, HTTP requests, SSH tasks, and port checks.
+              Open a run to see its output and execution history.
             </p>
-            <div style={{ display: 'grid', gap: 10 }}>
-              {[
-                ['Live Logs', 'Observe output as runs happen, without opening a terminal.'],
-                ['Pipelines', 'Chain existing jobs into repeatable operational flows.'],
-                ['Access Control', 'Admin, manager, and user roles with scoped visibility.'],
-              ].map(([title, desc], idx) => (
-                <div
-                  key={title}
-                  className={`metric-card a-up d${idx + 1}`}
-                  style={{ padding: '14px 16px' }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--t1)', marginBottom: 4 }}>{title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--t3)', lineHeight: 1.6 }}>{desc}</div>
-                </div>
-              ))}
-            </div>
           </div>
         </aside>
 
@@ -229,9 +198,6 @@ export default function LoginPage() {
                 onClick={() => {
                   setTab(t)
                   setError('')
-                  if (t !== 'register') {
-                    setShowBootstrapField(false)
-                  }
                 }}
                 style={{
                   flex: 1,
@@ -255,13 +221,13 @@ export default function LoginPage() {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
-              <label className="lbl">Username</label>
-              <input className="inp" value={form.username} onChange={(e) => set('username', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="admin" autoFocus />
+              <label className="lbl" htmlFor="username">Username</label>
+              <input id="username" className="inp" value={form.username} onChange={(e) => set('username', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="admin" autoFocus />
             </div>
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                <label className="lbl" style={{ margin: 0 }}>Password</label>
+                <label className="lbl" htmlFor="password" style={{ margin: 0 }}>Password</label>
                 {tab === 'login' && (
                   <button
                     type="button"
@@ -281,56 +247,28 @@ export default function LoginPage() {
                 )}
               </div>
               <div style={{ position: 'relative' }}>
-                <input className="inp" type={showPass ? 'text' : 'password'} value={form.password} onChange={(e) => set('password', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="••••••••" style={{ paddingRight: 36 }} />
+                <input id="password" className="inp" type={showPass ? 'text' : 'password'} value={form.password} onChange={(e) => set('password', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="••••••••" style={{ paddingRight: 36 }} />
                 <EyeButton show={showPass} onToggle={() => setShowPass((s) => !s)} />
               </div>
             </div>
 
             {tab === 'register' && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <label className="lbl" style={{ margin: 0 }}>Invite Token</label>
-                  <span style={{ fontSize: 11, color: 'var(--t3)' }}>optional</span>
+              <>
+                <div>
+                  <label className="lbl" htmlFor="bootstrap-token">Bootstrap token (first account only)</label>
+                  <input id="bootstrap-token" className="inp" type="password" value={form.bootstrap_token} onChange={(e) => set('bootstrap_token', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="Paste bootstrap token" />
+                  <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5 }}>
+                    Enter the value of <code>INITIAL_ADMIN_BOOTSTRAP_TOKEN</code> from your server configuration.
+                  </p>
                 </div>
-                <div style={{ position: 'relative' }}>
-                  <input className="inp" type={showCode ? 'text' : 'password'} value={form.invite_token} onChange={(e) => set('invite_token', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="Paste invite token for team access" style={{ paddingRight: 36 }} />
-                  <EyeButton show={showCode} onToggle={() => setShowCode((s) => !s)} />
+                <div>
+                  <label className="lbl" htmlFor="invite-token">Invite token (optional)</label>
+                  <input id="invite-token" className="inp" type="password" value={form.invite_token} onChange={(e) => set('invite_token', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="Invite token" />
+                  <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5 }}>
+                    Additional accounts get the user role unless an invite grants another role.
+                  </p>
                 </div>
-                <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5, lineHeight: 1.5 }}>
-                  Leave blank to register as a regular user. Invite tokens assign the role chosen by the inviter.
-                </p>
-              </div>
-            )}
-
-            {tab === 'register' && showBootstrapField && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                  <label className="lbl" style={{ margin: 0 }}>Bootstrap Token</label>
-                  <span style={{ fontSize: 11, color: 'var(--t3)' }}>first admin only</span>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <input className="inp" type={showCode ? 'text' : 'password'} value={form.bootstrap_token} onChange={(e) => set('bootstrap_token', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="Only required when the database has no users yet" style={{ paddingRight: 36 }} />
-                  <EyeButton show={showCode} onToggle={() => setShowCode((s) => !s)} />
-                </div>
-                <p style={{ fontSize: 11, color: 'var(--t3)', marginTop: 5, lineHeight: 1.5 }}>
-                  After a fresh `db-reset`, set `INITIAL_ADMIN_BOOTSTRAP_TOKEN` in `.env` and enter the same value here to create the first admin.
-                </p>
-              </div>
-            )}
-
-            {tab === 'register' && (
-              <div style={{ background: 'var(--elevated)', borderRadius: 'var(--r-md)', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <p style={{ fontSize: 11, fontWeight: 600, color: 'var(--t2)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 2 }}>
-                  Role Types
-                </p>
-                {Object.entries(ROLE_INFO).map(([role, info]) => (
-                  <div key={role} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div style={{ width: 6, height: 6, borderRadius: '50%', background: info.color, flexShrink: 0 }} />
-                    <span style={{ fontSize: 12, fontWeight: 600, color: info.color, minWidth: 55 }}>{info.label}</span>
-                    <span style={{ fontSize: 11.5, color: 'var(--t3)' }}>{info.desc}</span>
-                  </div>
-                ))}
-              </div>
+              </>
             )}
 
             {error && (

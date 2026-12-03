@@ -11,21 +11,6 @@ export const ROLE_CONTENT = {
         desc: "A safe Hello World example is waiting in your jobs list",
       },
       {
-        icon: "👥",
-        title: "Full user management",
-        desc: "Invite team members, set roles from the Users page",
-      },
-      {
-        icon: "🔐",
-        title: "Invite-based access",
-        desc: "Create expiring invite tokens for admins, managers, or users",
-      },
-      {
-        icon: "🔒",
-        title: "Security active",
-        desc: "Rate limiting, command sanitization, JWT auth enabled",
-      },
-      {
         icon: "📊",
         title: "Analytics dashboard",
         desc: "Track job success rates, run history and failures",
@@ -57,7 +42,7 @@ export const ROLE_CONTENT = {
   },
   manager: {
     title: "Welcome, Manager!",
-    subtitle: "You can view and manage all jobs across the team.",
+    subtitle: "You can view and manage all jobs on this instance.",
     color: "var(--amber)",
     steps: ["Welcome", "Your Access", "Done"],
     features: [
@@ -89,7 +74,7 @@ export const ROLE_CONTENT = {
       {
         icon: "❌",
         title: "No user management",
-        desc: "Contact an admin to invite or manage team members",
+        desc: "Contact an admin to invite or manage accounts",
       },
     ],
   },

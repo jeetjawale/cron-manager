@@ -367,7 +367,7 @@ export default function JobModal({ job, jobs, onClose, onSaved }) {
                     />
                   </Field>
                   <SoftPanel tone="green" style={{ fontSize: 12 }}>
-                    Managed SSH credentials are preferred. Legacy key-path execution remains available for existing self-hosted setups.
+                    Use a saved SSH credential or enter the absolute path to a key file the backend can read.
                   </SoftPanel>
                 </>
               )}

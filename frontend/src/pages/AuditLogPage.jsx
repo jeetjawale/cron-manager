@@ -96,8 +96,7 @@ export default function AuditLogPage() {
           <div>
             <h1 className="page-title">Audit Log</h1>
             <p className="page-subtitle">
-              Team activity feed showing who changed what, when it happened,
-              and the target each action touched.
+              See who changed a job or account and when it happened.
             </p>
           </div>
           <div className="page-actions">

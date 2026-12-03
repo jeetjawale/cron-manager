@@ -513,8 +513,7 @@ function NodeModal({ node, onClose, onSaved }) {
             placeholder="/home/user/.ssh/id_rsa"
           />
           <p className="form-hint">
-            Optional fallback for existing self-hosted setups where the backend already has access
-            to a key file.
+            If the backend already has the key file, enter its absolute path here.
           </p>
         </div>
       </div>

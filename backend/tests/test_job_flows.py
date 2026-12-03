@@ -57,7 +57,7 @@ def test_manual_job_run_persists_execution_and_live_events(api):
     assert stored["has_env_vars"] is True
 
 
-def test_sync_manual_job_run_is_blocked_when_api_is_not_inline_debug(api):
+def test_sync_manual_job_run_returns_queued_result_outside_inline_debug(api):
     admin = api.register("admin", "Admin123!")
     assert admin.status_code == 201
     token = admin.json()["token"]
@@ -65,8 +65,8 @@ def test_sync_manual_job_run_is_blocked_when_api_is_not_inline_debug(api):
     create_job = api.post_json(
         "/api/jobs/",
         {
-            "name": "Sync Blocked",
-            "command": "echo blocked",
+            "name": "Queued sync run",
+            "command": "echo queued-result",
             "job_type": "shell",
             "cron_expr": "* * * * *",
             "enabled": 0,
@@ -83,6 +83,9 @@ def test_sync_manual_job_run_is_blocked_when_api_is_not_inline_debug(api):
     assert create_job.status_code == 201
     job_id = create_job.json()["id"]
 
-    blocked = api.post_json(f"/api/jobs/{job_id}/run?wait=1", {}, token=token)
-    assert blocked.status_code == 409
-    assert "Synchronous API execution" in blocked.json()["error"]
+    response = api.post_json(f"/api/jobs/{job_id}/run?wait=1", {}, token=token)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["job_id"] == job_id
+    assert result["exit_code"] == 0
+    assert result["stdout"].strip() == "queued-result"

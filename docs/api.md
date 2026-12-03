@@ -183,7 +183,7 @@ All routes registered under `/api/auth`.
 ```
 
 - The **first registered user** requires `bootstrap_token` matching `INITIAL_ADMIN_BOOTSTRAP_TOKEN` and receives the `admin` role.
-- Subsequent users require a valid `invite_token` (admin-issued) that encodes the assigned role. Inviteless open registration is disabled unless configured.
+- Additional accounts receive the `user` role by default. An admin-issued `invite_token` assigns the role on the invite.
 
 **`POST /login` body:**
 
@@ -352,8 +352,8 @@ All routes registered under `/api/jobs`.
 
 | Query param | Value | Behavior |
 | :--- | :--- | :--- |
-| _(none)_ | — | Async: enqueues and returns `202` with `{queue_id}` |
-| `wait=1` | `1` | Sync: blocks until execution completes and returns the execution result |
+| _(none)_ | — | Queues the job and returns `200` with its queue ID |
+| `wait=1` | `1` | Waits for the result. In external worker mode, the wait is capped at 30 seconds. |
 
 **Async response `200`:**
 
@@ -373,7 +373,7 @@ All routes registered under `/api/jobs`.
 }
 ```
 
-Returns `409` if the job is already running when called synchronously.
+If the wait expires, the response reports exit code `-9`. The queued job can still finish.
 
 ### Bulk Action
 
